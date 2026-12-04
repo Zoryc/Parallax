@@ -1,14 +1,36 @@
-# Draft: builds the scanner debug APK on every push / PR and uploads it as an artifact.
-# No secrets are used. A signed release APK is out of scope here (see docs/TESTING.md).
+# DRAFT: not run yet. It has never been pushed and no secrets are set.
+#
+# build:   every push / pull request -> debug APK + 16 KB check, uploaded as an artifact.
+# release: tags v<major>.<minor>.<patch> -> release APK signed with the project key from
+#          repository secrets, checked, and attached to a GitHub Release with SHA256SUMS.
+#
+# Repository secrets used by the release job (Settings > Secrets and variables > Actions):
+#   SCANNER_KEYSTORE_BASE64    the release keystore (.jks), base64-encoded:
+#                                base64 -w0 release.jks          (Linux)
+#                                [Convert]::ToBase64String([IO.File]::ReadAllBytes('release.jks'))  (PowerShell)
+#   SCANNER_KEYSTORE_PASSWORD  keystore password
+#   SCANNER_KEY_ALIAS          key alias inside the keystore
+#   SCANNER_KEY_PASSWORD       key password
+# Never change the key once APKs are published: sideloaded users can only update when the
+# signature matches. Keep an offline backup of the keystore. See docs/TESTING.md.
 name: Build APK
 
 on:
   push:
+    branches: ['**']
+    tags: ['v*']
   pull_request:
   workflow_dispatch:
 
+permissions:
+  contents: read
+
+env:
+  NDK_VERSION: '28.2.13676358'   # keep in sync with ndkVersion in scanner/app/build.gradle
+
 jobs:
   build:
+    if: ${{ !startsWith(github.ref, 'refs/tags/') }}
     runs-on: ubuntu-latest
     timeout-minutes: 60
     defaults:
@@ -17,28 +39,114 @@ jobs:
     steps:
       - uses: actions/checkout@v4
 
-      # Gradle 8.0 + AGP 8.1.1 need JDK 17 (they do not run on JDK 21+).
+      # Gradle 9.9 / AGP 9.5 run on JDK 17+.
       - uses: actions/setup-java@v4
         with:
           distribution: temurin
           java-version: '17'
 
-      # The runner image ships an Android SDK in $ANDROID_HOME; add the exact
-      # NDK / platform / build-tools that AGP 8.1.1 defaults to. The hosted
-      # runner image already has the Android SDK licence accepted; licences are
-      # deliberately not auto-accepted here.
+      # The hosted runner has an Android SDK in $ANDROID_HOME with its licences accepted.
+      # Licences are deliberately not auto-accepted here.
       - name: Install SDK packages
         run: |
           "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" \
-            "platforms;android-33" "build-tools;33.0.1" "ndk;25.1.8937393"
+            "platforms;android-35" "build-tools;35.0.0" "ndk;$NDK_VERSION"
 
+      # Also validates gradle-wrapper.jar against the known Gradle checksums.
       - uses: gradle/actions/setup-gradle@v4
 
       - name: Build debug APK
         run: ./gradlew assembleDebug --console=plain
+
+      - name: 16 KB page-size check
+        run: |
+          python3 ../tools/check_16kb.py app/build/outputs/apk/debug/app-debug.apk
+          "$ANDROID_HOME/build-tools/35.0.0/zipalign" -c -P 16 -v 4 app/build/outputs/apk/debug/app-debug.apk | tail -n 1
 
       - uses: actions/upload-artifact@v4
         with:
           name: 3dscanner-debug-apk
           path: scanner/app/build/outputs/apk/debug/*.apk
           if-no-files-found: error
+
+  release:
+    if: ${{ startsWith(github.ref, 'refs/tags/v') }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    permissions:
+      contents: write   # to create the GitHub Release
+    defaults:
+      run:
+        working-directory: scanner
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+
+      - name: Install SDK packages
+        run: |
+          "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" \
+            "platforms;android-35" "build-tools;35.0.0" "ndk;$NDK_VERSION"
+
+      - uses: gradle/actions/setup-gradle@v4
+
+      # v1.2.3 -> versionName 1.2.3, versionCode 1*1000000 + 2*1000 + 3 = 1002003
+      # (above the old hard-coded 220022, and increasing with every release).
+      - name: Version from tag
+        id: version
+        run: |
+          TAG="${GITHUB_REF_NAME}"
+          if [[ ! "$TAG" =~ ^v([0-9]+)\.([0-9]+)\.([0-9]+)$ ]]; then
+            echo "Tag $TAG is not v<major>.<minor>.<patch>" >&2; exit 1
+          fi
+          CODE=$(( BASH_REMATCH[1] * 1000000 + BASH_REMATCH[2] * 1000 + BASH_REMATCH[3] ))
+          echo "name=${TAG#v}" >> "$GITHUB_OUTPUT"
+          echo "code=$CODE" >> "$GITHUB_OUTPUT"
+
+      - name: Decode keystore
+        env:
+          SCANNER_KEYSTORE_BASE64: ${{ secrets.SCANNER_KEYSTORE_BASE64 }}
+        run: |
+          if [ -z "$SCANNER_KEYSTORE_BASE64" ]; then echo "Secret SCANNER_KEYSTORE_BASE64 is not set" >&2; exit 1; fi
+          echo "$SCANNER_KEYSTORE_BASE64" | base64 -d > "$RUNNER_TEMP/release.jks"
+
+      # -PrequireReleaseKey=true: fail instead of falling back to the debug key.
+      - name: Build signed release APK
+        env:
+          SCANNER_KEYSTORE_FILE: ${{ runner.temp }}/release.jks
+          SCANNER_KEYSTORE_PASSWORD: ${{ secrets.SCANNER_KEYSTORE_PASSWORD }}
+          SCANNER_KEY_ALIAS: ${{ secrets.SCANNER_KEY_ALIAS }}
+          SCANNER_KEY_PASSWORD: ${{ secrets.SCANNER_KEY_PASSWORD }}
+        run: >
+          ./gradlew assembleRelease --console=plain
+          -PrequireReleaseKey=true
+          -PversionName=${{ steps.version.outputs.name }}
+          -PversionCode=${{ steps.version.outputs.code }}
+
+      - name: Remove keystore
+        if: always()
+        run: rm -f "$RUNNER_TEMP/release.jks"
+
+      - name: Check APK (16 KB, zipalign, signature)
+        run: |
+          APK=app/build/outputs/apk/release/app-release.apk
+          python3 ../tools/check_16kb.py "$APK"
+          "$ANDROID_HOME/build-tools/35.0.0/zipalign" -c -P 16 -v 4 "$APK" | tail -n 1
+          "$ANDROID_HOME/build-tools/35.0.0/apksigner" verify --print-certs "$APK" | tee "$RUNNER_TEMP/certs.txt"
+          if grep -q "CN=Android Debug" "$RUNNER_TEMP/certs.txt"; then echo "Release APK is debug-signed" >&2; exit 1; fi
+
+      - name: Create GitHub Release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          OUT="$RUNNER_TEMP/out"; mkdir -p "$OUT"
+          NAME="3DLiveScanner-${GITHUB_REF_NAME}.apk"
+          cp app/build/outputs/apk/release/app-release.apk "$OUT/$NAME"
+          (cd "$OUT" && sha256sum "$NAME" > SHA256SUMS)
+          CERT=$(grep -m1 "certificate SHA-256 digest" "$RUNNER_TEMP/certs.txt" | sed 's/.*: //')
+          gh release create "$GITHUB_REF_NAME" "$OUT/$NAME" "$OUT/SHA256SUMS" \
+            --repo "$GITHUB_REPOSITORY" --title "$GITHUB_REF_NAME" --generate-notes \
+            --notes "Signing certificate SHA-256: $CERT"
