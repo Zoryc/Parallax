@@ -55,13 +55,20 @@ jobs:
       # Also validates gradle-wrapper.jar against the known Gradle checksums.
       - uses: gradle/actions/setup-gradle@v4
 
-      - name: Build debug APK
-        run: ./gradlew assembleDebug --console=plain
+      - name: Build debug APK and run lint
+        run: ./gradlew assembleDebug lintDebug --console=plain
 
       - name: 16 KB page-size check
         run: |
           python3 ../tools/check_16kb.py app/build/outputs/apk/debug/app-debug.apk
           "$ANDROID_HOME/build-tools/35.0.0/zipalign" -c -P 16 -v 4 app/build/outputs/apk/debug/app-debug.apk | tail -n 1
+
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: lint-report
+          path: scanner/app/build/reports/lint-results-debug.*
+          if-no-files-found: ignore
 
       - uses: actions/upload-artifact@v4
         with:

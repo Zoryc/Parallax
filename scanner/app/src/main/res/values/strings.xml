@@ -1,5 +1,5 @@
 <?xml version="1.0" encoding="utf-8"?>
-<resources>
+<resources xmlns:tools="http://schemas.android.com/tools">
     <!-- File Manager !-->
     <string name="app_name" translatable="false">3D Live Scanner</string>
     <string name="no_data">No 3D models</string>
@@ -21,11 +21,11 @@
     <string name="folder_new">New folder</string>
     <string name="folder_up">(Parent folder)</string>
     <string name="data_saved">Data saved as</string>
-    <string name="arcore_missing">This app needs \"Google Play Services for AR\" (ARCore), which is not installed and could not be installed automatically. Install it from the Play Store, or download the APK published by Google on GitHub. Scanning is disabled until then.</string>
-    <string name="arcore_too_old">\"Google Play Services for AR\" (ARCore) on this phone is too old and could not be updated automatically. Update it from the Play Store, or download the latest APK published by Google on GitHub.</string>
-    <string name="arcore_unsupported">This phone is not supported by ARCore, and Huawei AR Engine is not available on it, so scanning is not possible. Saved models can still be opened.</string>
-    <string name="arcore_download">Download ARCore</string>
-    <string name="arcore_devices">Supported phones</string>
+    <string name="arcore_missing" tools:ignore="MissingTranslation">This app needs \"Google Play Services for AR\" (ARCore), which is not installed and could not be installed automatically. Install it from the Play Store, or download the APK published by Google on GitHub. Scanning is disabled until then.</string>
+    <string name="arcore_too_old" tools:ignore="MissingTranslation">\"Google Play Services for AR\" (ARCore) on this phone is too old and could not be updated automatically. Update it from the Play Store, or download the latest APK published by Google on GitHub.</string>
+    <string name="arcore_unsupported" tools:ignore="MissingTranslation">This phone is not supported by ARCore, and Huawei AR Engine is not available on it, so scanning is not possible. Saved models can still be opened.</string>
+    <string name="arcore_download" tools:ignore="MissingTranslation">Download ARCore</string>
+    <string name="arcore_devices" tools:ignore="MissingTranslation">Supported phones</string>
     <string name="lowend_device">Your device is not certificated with Google Depth API. The app performance might be limited.</string>
     <string name="permissions_required">For 3D scanning functionality the camera and storage permissions are requested.</string>
     <string name="policy_accepted">I read and accept the privacy policy</string>
