@@ -58,6 +58,14 @@ How the evidence was gathered:
 
    This removes the quality ceiling and fixes 16 KB compatibility for good. On-device Gaussian splatting stays an optional "photoreal" export for flagship phones (section 4.7).
 
+**Findings from the later camera-only, language and distribution passes** (sections 3.6, 6 and 7):
+
+- On a camera-only phone the app runs its least-polished path (section 3.6). It also falls back to sparse feature points on phones without ARCore Depth (T4).
+- Detecting "no Play Store" as "use Huawei" breaks sideloaded installs (T5).
+- Bundled **libpng 1.6.15** is affected by CVE-2015-8126 through a call the app actually makes (`common/data/image.cc:592`).
+- The bundled delaunay code's upstream switched from MIT to **GPLv3** in 2020, so it must be pinned to the MIT-era copy, with its notice, or replaced.
+- Language choices are basically right: C++ for the core and Java/Kotlin for the UI. But the dialects are old (C++11, Java 8, GLES 2, ndk-build). Modernise them in place; don't rewrite in Rust or Compose.
+
 **Most interesting forks** (section 5):
 
 - **[CalculatedCausality](https://github.com/CalculatedCausality/3DLiveScanner)**, 46 commits ahead. It adds an open reconstruction core meant to replace Tango3DR (experimental, self-reported as not yet at quality parity), 16 KB layout tooling, an ARCore 1.56 / NDK r28 "modern" variant, and Pixel TPU depth experiments.
@@ -736,6 +744,113 @@ The language standards in use are old: Java source level 8 (`scanner/app/build.g
 
 ---
 
+## 7. Distribution through GitHub only (sideloaded APKs)
+
+The app will not be on the Play Store. That removes Play's target-SDK policy (section 3.1 A2) and Play's install filtering (A6). It also means no Play Asset Delivery, Play Feature Delivery, Play Integrity or Play Billing. Everything must be in the APK or fetched by the app itself.
+
+### 7.1 ML models and other large assets
+
+- **Size.** Depth Anything V2-Small is about 94 MB as float32 at 518×518 ([Qualcomm AI Hub card](https://huggingface.co/qualcomm/Depth-Anything-V2)). The LiteRT DA3-Small build is about 55 MB in FP16 ([LiteRT card](https://huggingface.co/litert-community/Depth-Anything-3-Small)). INT8 or w8a16 builds are roughly 2–4× smaller (**UNVERIFIED** exact sizes). The ARCore native libraries add several MB, and Tango3DR is 17.9 MB (arm64).
+- **Options:**
+  1. **Bundle in the APK.** Fully offline and the simplest option, but every update re-downloads the model.
+  2. **Download on first use from a GitHub Release asset.** Each release file may be up to 2 GiB, and releases have no total-size or bandwidth limit ([GitHub Docs: About releases](https://docs.github.com/en/repositories/releasing-projects-on-github/about-releases)). This keeps the APK small and lets models update separately.
+- **Recommendation:** ship two APKs per release.
+  - `scanner-full.apk` bundles the INT8 model and works fully offline.
+  - `scanner-lite.apk` has no model. It offers a one-time download from the matching GitHub Release, pinned by SHA-256 and resumable, and falls back to ARCore-only depth.
+  - A model download is a file fetch, not cloud *processing*, so the "on-phone only" goal holds. The app already declares `INTERNET` (`scanner/app/src/main/AndroidManifest.xml:10`).
+  - Store models in `filesDir`, verify the hash before loading, and never execute downloaded code.
+
+### 7.2 ARCore and AR Engine on a sideloaded install
+
+- **ARCore is a separate app.** "Google Play Services for AR" (`com.google.ar.core`) must be on the device. The app declares ARCore as *optional* (`scanner/app/src/main/AndroidManifest.xml:128`), so it must request installation itself. It already does this with `ArCoreApk.requestInstall` (`common/ar/com/lvonasek/utils/Compatibility.java:75-80`), which goes through the Play Store ([Enable ARCore, NDK](https://developers.google.com/ar/develop/c/enable-arcore); [ArCoreApk reference](https://developers.google.com/ar/reference/c/group/arcoreapk)).
+- **Phones with Google services and the Play Store:** sideloading the app changes nothing. The install prompt works because it installs ARCore, not the app.
+- **Phones without the Play Store but with Google-certified hardware** (custom ROMs, or users who removed Play):
+  - Google publishes the ARCore APK as a GitHub release asset, for example `Google_Play_Services_for_AR_1.57.0.apk` at 87.7 MB ([1.57.0 release](https://github.com/google-ar/arcore-android-sdk/releases/tag/1.57.0), asset list read through the API).
+  - ARCore's reference states that sideloading ARCore onto **unsupported** devices does not work, and that session creation can fail even if `checkAvailability` reports it installed ([ArCoreApk reference](https://developers.google.com/ar/reference/c/group/arcoreapk)).
+  - So the app should link to that APK only for devices on the [supported-devices list](https://developers.google.com/ar/devices). Without Play, ARCore will not auto-update.
+- **Phones without Google services (Huawei/Honor):** use the AR Engine path (`HUAWEI_SFM`). AR Engine requires Huawei's "AR Engine" service app, and the code already calls `HwArEnginesApk_requestInstall` (`common/arcore/arengine.cc:16-26`). Note that the constructor returns early when an install is requested, leaving `ar_session_` null (`common/arcore/arengine.cc:23-24`, `common/arcore/arengine.h:67`). The next call would crash, so add a "retry after install" state.
+- **Fix the detection logic for sideloading (T5).** Today the app treats "no Play Store app" as "use Huawei" and "no Google depth" (`common/ar/com/lvonasek/utils/Compatibility.java:109-121,177-179`). Instead:
+  1. Call `ArCoreApk.checkAvailability`.
+  2. Fall back to AR Engine only if `Build.MANUFACTURER` is Huawei or Honor and AR Engine is available.
+  3. Otherwise show a clear "ARCore not available on this device" screen.
+- **Optional build flavours:** `arcore` and `huawei` product flavours would drop the unused SDK from each APK and simplify licensing (section 7.4). On GitHub this is cheap because you can publish both.
+
+### 7.3 Release pipeline
+
+1. **CI build.** A GitHub Actions workflow runs on tags:
+   - JDK 17, the pinned NDK (r28+), `./gradlew assembleRelease`.
+   - The 16 KB alignment check (`zipalign -c -P 16 -v 4`, plus an ELF `p_align` check like the one used for this report, or CalculatedCausality's `tools/check_apk_16kb.py`).
+   - `apksigner verify`.
+
+   phodina, Super12138, RoellinRacing and cnd0124-bot already have workflows to start from (section 5).
+2. **Signing.** Store the keystore as a base64 repository secret, with alias and passwords as secrets, and decode it in the job. **Never change the key**: sideloaded users can only update if the signature matches. RoellinRacing made this mistake once and fixed it ([`5a7d4b7`](https://github.com/RoellinRacing/3DLiveScanner/commit/5a7d4b7), "keep sideload update signature stable"). Keep an offline backup of the key.
+3. **Publishing.** Use `gh release create vX.Y.Z app-*.apk SHA256SUMS`. Derive `versionCode` from the tag; the current value is hard-coded in `scanner/app/src/main/AndroidManifest.xml:4-5`.
+4. **Updates.** Add an in-app check against `GET /repos/{owner}/{repo}/releases/latest` (unauthenticated, rate-limited; check at most daily) that opens the release page. Power users can track releases with [Obtainium](https://github.com/ImranR98/Obtainium), a GPL-3.0 app updater for GitHub releases (licence read through the API).
+5. **ABI splits.** The app is arm64-v8a only (`scanner/app/build.gradle:15-17`), so one APK per flavour is enough. Add `splits { abi { … } }` only if you add `x86_64` for emulators. (The bundled armeabi-v7a libraries are dead weight in the repo, A7.)
+6. **F-Droid and IzzyOnDroid.**
+   - F-Droid's [inclusion policy](https://f-droid.org/en/docs/Inclusion_Policy/) requires buildable free software and rejects proprietary dependencies such as Google Play Services. ARCore, the AR Engine SDK and the closed Tango3DR binary make the current app ineligible for the main F-Droid repo.
+   - IzzyOnDroid's [policy](https://izzyondroid.org/docs/general/AppInclusionPolicy/) asks for FOSS but says some proprietary components "might be tolerable if they are essential for the app's core functionality". Whether ARCore qualifies is **UNVERIFIED**, so ask the maintainers.
+   - Replacing Tango3DR with open code (A1) is a prerequisite for either.
+
+### 7.4 Licences for public distribution
+
+The repository is **Apache-2.0** (`LICENSE`; GitHub API `license: Apache-2.0`). An Apache-2.0 app may include permissive code (MIT, BSD, Apache), but not GPL/AGPL code without relicensing the whole binary, and not non-commercial material without passing NC restrictions to users and forks.
+
+**Bundled today:**
+
+| Component | Licence | Status / action |
+|---|---|---|
+| glm (`third_party/glm`) | MIT (`third_party/glm/copying.txt`) | OK |
+| libjpeg-turbo | IJG / BSD-3 / zlib (per `NOTICE.txt`, `third_party/README.md:4`) | OK; enable SIMD (P5) |
+| libpng **1.6.15** (`third_party/libpng/include/png.h:425`) | libpng licence | Licence OK, but **outdated and vulnerable**. CVE-2015-8126 (buffer overflow in `png_get_PLTE` and `png_set_PLTE`, fixed fully in 1.6.20; [Red Hat bug](https://bugzilla.redhat.com/show_bug.cgi?id=1281757), [oss-security](https://openwall.com/lists/oss-security/2015/12/03/6)). The app calls `png_get_PLTE` when importing user PNGs (`common/data/image.cc:592`). Upgrade. |
+| OpenCV 4.5.1 | Apache-2.0 (4.5.0+) | OK |
+| PoissonRecon (bundled) | MIT (`third_party/poisson/LICENSE.txt`) | OK |
+| delaunay-triangulation (`third_party/delaunay`) | README claims MIT (`third_party/README.md:2`). Upstream was **MIT until 2020-10-01, then GPLv3** (commit `738b40d`, "Update license to GPLv3", in [Bl4ckb0ne/delaunay-triangulation](https://github.com/Bl4ckb0ne/delaunay-triangulation)). The bundled copy has no licence notice and is modified (`dln::Vector2` carries an extra point, `common/tango/retango.cc:542`). | Confirm it comes from the MIT era (the repo was added on 2023-05-22, but the code is older, so provenance is **UNVERIFIED**). Add the MIT notice. **Never update it from upstream.** Or replace it with own code. |
+| Tango3DR binary | Closed; README says "Apache License v2" (`third_party/README.md:11`) | Redistribution terms **UNVERIFIED**, and the binary is not FOSS. Replace it (A1). |
+| ARCore SDK (`com.google.ar:core`) and prebuilt `.so` | Proprietary Google SDK. The SDK repo's GitHub licence field is "NOASSERTION". | Redistribution inside apps is the normal use. Exact terms are **UNVERIFIED** here: read the SDK's licence or terms file in the AAR before release. |
+| Huawei AR Engine SDK and `.so` | Proprietary Huawei terms | Same as ARCore |
+| Google VR `sdk-base-1.190.0.aar` | [googlevr/gvr-android-sdk](https://github.com/googlevr/gvr-android-sdk) is archived; licence field NOASSERTION | Drop the VR activities (A7) |
+| Retrofit, AppAuth | Apache-2.0 ([retrofit](https://github.com/square/retrofit), [AppAuth-Android](https://github.com/openid/AppAuth-Android)) | OK |
+| jcodec | BSD-2-Clause ([jcodec](https://github.com/jcodec/jcodec)) | OK |
+
+**Recommended additions (from section 4):**
+
+| Component | Licence | OK to ship on GitHub with Apache-2.0? |
+|---|---|---|
+| Depth Anything V2 **Small** | Apache-2.0 | **Yes** |
+| Depth Anything V2 Base / Large / Giant | CC-BY-NC-4.0 | **No** |
+| Depth Anything 3 Small / Base | Apache-2.0 | **Yes** |
+| Depth Anything 3 Large / Giant / Nested | CC BY-NC 4.0 | **No** |
+| Prompt Depth Anything Small checkpoint | Apache-2.0 | **Yes**. The Large checkpoint licence is **UNVERIFIED**. |
+| Video Depth Anything Small | Apache-2.0 | Yes (Base and Large are NC) |
+| Apple Depth Pro, UniDepth, Metric3D weights | Restrictive, NC or unstated | **No** |
+| SimpleRecon, MVSAnywhere (Niantic) | "All rights reserved", non-commercial | **No** |
+| OpenMVS | AGPL-3.0 | **No**, unless the whole app becomes AGPL |
+| COLMAP | new BSD | Yes, but its PatchMatch is CUDA-only |
+| meshoptimizer, SPZ, PoissonRecon (current) | MIT | Yes |
+| MVS-Texturing | BSD-3-Clause (heavy deps: check each) | Yes |
+| Brush | Apache-2.0 | Yes |
+| RTAB-Map | BSD-style; nonfree OpenCV modules excluded | Yes, without SURF/SIFT-nonfree |
+| LiteRT, ONNX Runtime, ExecuTorch | Apache-2.0 / MIT / BSD (**UNVERIFIED** per runtime package) | Yes |
+
+**Obligations:**
+- Ship the full `LICENSE` and `NOTICE` texts plus every third-party licence inside the APK, for example in an "Open-source licences" screen.
+- Keep model licence files next to downloaded models.
+- State clearly in the README that the APK contains proprietary SDKs (ARCore, AR Engine, and Tango3DR until it is replaced).
+
+### 7.5 targetSdk without the Play Store
+
+- **Floor.** Android 15 blocks installing apps that target below API 24 ([Android 15 behaviour changes](https://developer.android.com/about/versions/15/behavior-changes-all)). ARCore-required apps also need minSdk 24 (research notes; [devices page](https://developers.google.com/ar/devices)).
+- **Recommendation: `targetSdk 35`, `minSdk 24`.**
+  - 35 brings current permission and behaviour semantics without Play pressure.
+  - Plan for **edge-to-edge enforcement** in the camera UI. It applies to apps targeting 35, and opting out is no longer possible at 36 ([Android 15 changes](https://developer.android.com/about/versions/15/behavior-changes-15)).
+  - **Foreground-service types** are required from target 34 (general knowledge; Android 14 behaviour-change page not opened, **UNVERIFIED**). This lines up with fixing A4.
+  - Scoped storage is unavoidable at any modern target, which lines up with A5.
+  - Move to 36 once the UI handles insets.
+- **Install UX on GitHub.** Users must allow "install unknown apps" for their browser or file manager. Document this in the README together with the APK's SHA-256 and signing-certificate fingerprint.
+
+---
+
 ## 8. Sources
 
 ### Primary sources: SDKs, platform and policy
@@ -779,6 +894,19 @@ The language standards in use are old: Java source level 8 (`scanner/app/build.g
 - Upstream: https://github.com/lvonasek/3DLiveScanner and PR https://github.com/lvonasek/3DLiveScanner/pull/1
 - Forks: https://github.com/CalculatedCausality/3DLiveScanner, https://github.com/RoellinRacing/3DLiveScanner, https://github.com/phodina/3DLiveScanner, https://github.com/cnd0124-bot/3DLiveScanner, https://github.com/cberranger/3DLiveScanner, https://github.com/Super12138/3DLiveScanner, https://github.com/liquescentremedies/3DLiveScanner, https://github.com/Rishik-Y/3DLiveScanner, https://github.com/luvmdy/3DLiveScanner, https://github.com/OMGeeky/3DLiveScanner
 - Fork compare: `https://github.com/lvonasek/3DLiveScanner/compare/main...<owner>:3DLiveScanner:main`
+
+### Added for the camera-only, language and GitHub-distribution revisions
+- ARCore depth limits: https://developers.google.com/ar/develop/depth and https://developers.google.com/ar/develop/java/depth/raw-depth (search results)
+- Kolev et al., CVPR 2014: https://openaccess.thecvf.com/content_cvpr_2014/html/Kolev_Turning_Mobile_Phones_2014_CVPR_paper.html; MobileFusion (ISMAR 2015): https://ori.ox.ac.uk/media/5802/2015ismar_ondruska.pdf (search result)
+- COLMAP: https://github.com/colmap/colmap; OpenMVS: https://github.com/cdcseacave/openMVS; SimpleRecon: https://github.com/nianticlabs/simplerecon; MVSAnywhere: https://github.com/nianticlabs/mvsanywhere (licences read through the GitHub API)
+- Enable ARCore (NDK): https://developers.google.com/ar/develop/c/enable-arcore; ArCoreApk reference: https://developers.google.com/ar/reference/c/group/arcoreapk
+- ARCore 1.57.0 release assets (ARCore APK): https://github.com/google-ar/arcore-android-sdk/releases/tag/1.57.0
+- GitHub releases limits: https://docs.github.com/en/repositories/releasing-projects-on-github/about-releases
+- F-Droid inclusion policy: https://f-droid.org/en/docs/Inclusion_Policy/; IzzyOnDroid inclusion policy: https://izzyondroid.org/docs/general/AppInclusionPolicy/; Obtainium: https://github.com/ImranR98/Obtainium
+- Android 15 behaviour changes (all apps / targeting 15): https://developer.android.com/about/versions/15/behavior-changes-all, https://developer.android.com/about/versions/15/behavior-changes-15
+- delaunay-triangulation licence history: https://github.com/Bl4ckb0ne/delaunay-triangulation (commit `738b40d`, 2020-10-01)
+- libpng CVE-2015-8126: https://bugzilla.redhat.com/show_bug.cgi?id=1281757, https://openwall.com/lists/oss-security/2015/12/03/6
+- Dependency licences: https://github.com/square/retrofit, https://github.com/openid/AppAuth-Android, https://github.com/jcodec/jcodec, https://github.com/googlevr/gvr-android-sdk
 
 ### Weaker sources (search results, not opened)
 - Sony Xperia 1 V drops ToF: https://m.gsmarena.com/sony_xperia_1_v-review-2567p6.php
