@@ -54,6 +54,8 @@ public class FileManager extends AbstractActivity implements View.OnClickListene
   private View mRename;
   private View mShare;
   private static boolean allowedToAskForPermissions = true;
+  private static boolean sArCoreMessageShown = false;
+  private boolean mArCoreInstallRequested = false;
 
   @Override
   protected void onCreate(Bundle savedInstanceState)
@@ -262,6 +264,57 @@ public class FileManager extends AbstractActivity implements View.OnClickListene
     }).start();
   }
 
+  /**
+   * Makes sure "Google Play Services for AR" is installed and up to date on phones
+   * that support ARCore. Detection uses ArCoreApk, not the presence of the Play Store
+   * (the APK is sideloaded from GitHub). Returns false while an install/update is in
+   * progress; setupPermissions runs again from onResume when the user comes back.
+   */
+  private boolean checkArCoreInstalled() {
+    if (!Compatibility.isArCoreSupported(this)) {
+      // Phones without ARCore support use AR Engine if it applies (Huawei/Honor);
+      // otherwise there is no AR back end: say so once, saved models still open.
+      if (!Compatibility.shouldUseHuawei(this) && !sArCoreMessageShown) {
+        sArCoreMessageShown = true;
+        showArCoreMessage(R.string.arcore_unsupported);
+      }
+      return true;
+    }
+    try {
+      ArCoreApk.InstallStatus status = ArCoreApk.getInstance().requestInstall(this, !mArCoreInstallRequested);
+      if (status == ArCoreApk.InstallStatus.INSTALL_REQUESTED) {
+        mArCoreInstallRequested = true;
+        return false;
+      }
+      return true;
+    } catch (Exception e) {
+      // UnavailableUserDeclinedInstallationException, or no app store to install from
+      // (UnavailableDeviceNotCompatibleException etc.).
+      Log.e(TAG, "ARCore install/update not possible", e);
+      mArCoreInstallRequested = false;
+      if (!sArCoreMessageShown) {
+        sArCoreMessageShown = true;
+        boolean tooOld = Compatibility.getArCoreAvailability(this) == ArCoreApk.Availability.SUPPORTED_APK_TOO_OLD;
+        showArCoreMessage(tooOld ? R.string.arcore_too_old : R.string.arcore_missing);
+      }
+      return true;
+    }
+  }
+
+  private void showArCoreMessage(int message) {
+    AlertDialog.Builder dialog = new AlertDialog.Builder(this);
+    dialog.setTitle(R.string.app_name);
+    dialog.setMessage(message);
+    dialog.setPositiveButton(R.string.arcore_download, (d, which) ->
+            openURL(this, "https://github.com/google-ar/arcore-android-sdk/releases/latest"));
+    dialog.setNeutralButton(R.string.arcore_devices, (d, which) ->
+            openURL(this, "https://developers.google.com/ar/devices"));
+    dialog.setNegativeButton(android.R.string.ok, null);
+    Dialog d = dialog.create();
+    d.getWindow().setBackgroundDrawable(getDrawable(R.drawable.background_dialog));
+    d.show();
+  }
+
   protected void setupPermissions() {
     String[] permissions = {
             Manifest.permission.CAMERA,
@@ -293,15 +346,8 @@ public class FileManager extends AbstractActivity implements View.OnClickListene
       allowedToAskForPermissions = false;
     }
 
-    try {
-      boolean arcore = Compatibility.isPlayStoreSupported(this);
-      boolean arengine = Compatibility.shouldUseHuawei(this);
-      if ((!arengine || arcore) && Compatibility.isARSupported(this))
-        if (ArCoreApk.getInstance().requestInstall(this, true) != ArCoreApk.InstallStatus.INSTALLED)
-          return;
-    } catch (Exception e) {
-      e.printStackTrace();
-    }
+    if (!checkArCoreInstalled())
+      return;
 
     long timestamp = System.currentTimeMillis();
     onPermissionFail = () -> {
@@ -390,6 +436,13 @@ public class FileManager extends AbstractActivity implements View.OnClickListene
 
   private void startScanning()
   {
+    if (Compatibility.isArCoreSupported(this) && !Compatibility.isArCoreInstalled(this)) {
+      // ARCore missing or too old: ask again (or explain why it cannot be installed).
+      mArCoreInstallRequested = false;
+      sArCoreMessageShown = false;
+      checkArCoreInstalled();
+      return;
+    }
     AlertDialog.Builder builder = new AlertDialog.Builder(this);
     builder.setView(R.layout.dialog_scan);
     Dialog dialog = builder.create();

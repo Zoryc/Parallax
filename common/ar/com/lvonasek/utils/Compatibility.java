@@ -3,10 +3,13 @@ package com.lvonasek.utils;
 import android.app.Activity;
 import android.content.Context;
 import android.content.Intent;
+import android.content.pm.PackageManager;
 import android.content.pm.ResolveInfo;
 import android.hardware.camera2.CameraCharacteristics;
 import android.hardware.camera2.CameraManager;
 import android.os.Build;
+import android.os.SystemClock;
+import android.util.Log;
 
 import com.google.ar.core.ArCoreApk;
 import com.google.ar.core.CameraConfig;
@@ -17,6 +20,63 @@ import com.huawei.hiar.ARSession;
 import com.huawei.hiar.ARWorldTrackingConfig;
 
 public class Compatibility {
+
+    private static final String TAG = "Compatibility";
+    private static final String AR_ENGINE_SERVICE = "com.huawei.arengine.service";
+
+    /** Set once checkAvailability has given a definite (non-transient) "supported" answer. */
+    private static volatile boolean sArCoreDeviceSupported = false;
+
+    /**
+     * ArCoreApk.checkAvailability, waiting up to ~2 s while ARCore is still checking
+     * (UNKNOWN_CHECKING is transient: the first call on a cold start often returns it).
+     */
+    public static ArCoreApk.Availability getArCoreAvailability(Context context) {
+        ArCoreApk.Availability availability = ArCoreApk.Availability.UNKNOWN_ERROR;
+        try {
+            long deadline = SystemClock.uptimeMillis() + 2000;
+            availability = ArCoreApk.getInstance().checkAvailability(context);
+            while (availability.isTransient() && SystemClock.uptimeMillis() < deadline) {
+                SystemClock.sleep(100);
+                availability = ArCoreApk.getInstance().checkAvailability(context);
+            }
+        } catch (Exception e) {
+            Log.e(TAG, "ArCoreApk.checkAvailability failed", e);
+        }
+        if (availability.isSupported()) {
+            sArCoreDeviceSupported = true;
+        }
+        Log.i(TAG, "ARCore availability: " + availability);
+        return availability;
+    }
+
+    /**
+     * True if this phone supports ARCore, whether or not "Google Play Services for AR"
+     * is installed or up to date (SUPPORTED_INSTALLED, SUPPORTED_APK_TOO_OLD or
+     * SUPPORTED_NOT_INSTALLED). This does not depend on the Play Store being present.
+     */
+    public static boolean isArCoreSupported(Context context) {
+        return sArCoreDeviceSupported || getArCoreAvailability(context).isSupported();
+    }
+
+    /** True if ARCore is supported and installed in a usable version. */
+    public static boolean isArCoreInstalled(Context context) {
+        return getArCoreAvailability(context) == ArCoreApk.Availability.SUPPORTED_INSTALLED;
+    }
+
+    public static boolean isHuaweiDevice() {
+        String m = (Build.MANUFACTURER + " " + Build.BRAND).toLowerCase();
+        return m.contains("huawei") || m.contains("honor");
+    }
+
+    public static boolean isArEngineInstalled(Context context) {
+        try {
+            context.getPackageManager().getPackageInfo(AR_ENGINE_SERVICE, 0);
+            return true;
+        } catch (PackageManager.NameNotFoundException e) {
+            return false;
+        }
+    }
 
     public static boolean hasToFSensor(Activity activity) {
         try {
@@ -44,15 +104,11 @@ public class Compatibility {
     }
 
     public static boolean isARSupported(Context context) {
-        ArCoreApk.Availability availability = ArCoreApk.getInstance().checkAvailability(context);
-        if (availability == ArCoreApk.Availability.SUPPORTED_INSTALLED) {
+        if (isArCoreSupported(context)) {
             return true;
         }
-        if (availability == ArCoreApk.Availability.SUPPORTED_APK_TOO_OLD) {
-            return true;
-        }
-        if (availability == ArCoreApk.Availability.SUPPORTED_NOT_INSTALLED) {
-            return true;
+        if (!isHuaweiDevice() && !isArEngineInstalled(context)) {
+            return false;
         }
         try {
             ARSession session = new ARSession(context);
@@ -67,7 +123,7 @@ public class Compatibility {
 
     public static boolean isARCoreSupportedAndUpToDate(Activity activity) {
         // Make sure ARCore is installed and supported on this device.
-        ArCoreApk.Availability availability = ArCoreApk.getInstance().checkAvailability(activity);
+        ArCoreApk.Availability availability = getArCoreAvailability(activity);
         switch (availability) {
             case SUPPORTED_INSTALLED:
                 break;
@@ -107,26 +163,28 @@ public class Compatibility {
     }
 
     public static boolean isGoogleDepthSupported(Activity activity) {
+        if (!isArCoreInstalled(activity)) {
+            return false;
+        }
+        Session session = null;
         try {
-            if (!isPlayStoreSupported(activity)) {
-                return false;
-            }
-
-            Session session = new Session(activity);
+            session = new Session(activity);
             return session.isDepthModeSupported(Config.DepthMode.RAW_DEPTH_ONLY);
         } catch (Exception e) {
             e.printStackTrace();
+        } finally {
+            if (session != null) session.close();
         }
         return false;
     }
 
     public static boolean isGoogleToFSupported(Activity activity) {
+        if (!isArCoreInstalled(activity)) {
+            return false;
+        }
+        Session session = null;
         try {
-            if (!isPlayStoreSupported(activity)) {
-                return false;
-            }
-
-            Session session = new Session(activity);
+            session = new Session(activity);
             for (CameraConfig config : session.getSupportedCameraConfigs()) {
                 if (config.getDepthSensorUsage() == CameraConfig.DepthSensorUsage.REQUIRE_AND_USE) {
                     return true;
@@ -134,11 +192,14 @@ public class Compatibility {
             }
         } catch (Exception e) {
             e.printStackTrace();
+        } finally {
+            if (session != null) session.close();
         }
         return false;
     }
 
     public static boolean isHuaweiToFSupported(Activity activity) {
+        if (!isHuaweiDevice() && !isArEngineInstalled(activity)) return false;
         //blacklist Huawei Mate 20, Huawei Mate 20 RS, Huawei Mate 20 X
         if (Build.DEVICE.startsWith("HWHMA")) return false;
         if (Build.DEVICE.startsWith("HWLYA")) return false;
@@ -174,7 +235,18 @@ public class Compatibility {
         return false;
     }
 
+    /**
+     * Picks the AR back end. ARCore is used on every phone that supports it, whether
+     * or not the Play Store is installed (the app is sideloaded from GitHub, so "no
+     * Play Store" says nothing about ARCore). Huawei AR Engine is used only on phones
+     * without ARCore support that are Huawei/Honor phones or have the AR Engine
+     * service installed. If neither applies, ARCore is still returned and the caller
+     * shows the "ARCore not available" message (see isARSupported).
+     */
     public static boolean shouldUseHuawei(Activity activity) {
-        return isHuaweiToFSupported(activity) || !isPlayStoreSupported(activity);
+        if (isArCoreSupported(activity)) {
+            return false;
+        }
+        return isHuaweiDevice() || isArEngineInstalled(activity);
     }
 }
