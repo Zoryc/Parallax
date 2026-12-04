@@ -1,0 +1,44 @@
+# Draft: builds the scanner debug APK on every push / PR and uploads it as an artifact.
+# No secrets are used. A signed release APK is out of scope here (see docs/TESTING.md).
+name: Build APK
+
+on:
+  push:
+  pull_request:
+  workflow_dispatch:
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    defaults:
+      run:
+        working-directory: scanner
+    steps:
+      - uses: actions/checkout@v4
+
+      # Gradle 8.0 + AGP 8.1.1 need JDK 17 (they do not run on JDK 21+).
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+
+      # The runner image ships an Android SDK in $ANDROID_HOME; add the exact
+      # NDK / platform / build-tools that AGP 8.1.1 defaults to. The hosted
+      # runner image already has the Android SDK licence accepted; licences are
+      # deliberately not auto-accepted here.
+      - name: Install SDK packages
+        run: |
+          "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" \
+            "platforms;android-33" "build-tools;33.0.1" "ndk;25.1.8937393"
+
+      - uses: gradle/actions/setup-gradle@v4
+
+      - name: Build debug APK
+        run: ./gradlew assembleDebug --console=plain
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: 3dscanner-debug-apk
+          path: scanner/app/build/outputs/apk/debug/*.apk
+          if-no-files-found: error

@@ -43,6 +43,57 @@ host GPU, 4 GB RAM, 8 GB data partition. This follows
 Hardware acceleration: the emulator needs WHPX (Windows Hypervisor Platform) or AEHD.
 `emulator -accel-check` must report `usable`. `setup.ps1` prints the result.
 
+## Distribution: GitHub APKs only (no Play Store)
+
+The app is shipped as an APK on GitHub releases, and users sideload it. Test it the same way:
+`run.ps1` installs with `adb install -r -g <apk>`, which is the same path a user's
+"install unknown app" takes, minus the confirmation dialog.
+
+Because there is no Play Store listing, nothing installs **Google Play Services for AR** for the user automatically.
+The app declares `com.google.ar.core` as `optional` and calls
+`ArCoreApk.requestInstall()`, which opens the Play Store page for ARCore. On a phone without
+Play Store access, that request fails. Cases to test on the emulator:
+
+| Case | How to set it up | Expected |
+|---|---|---|
+| ARCore present | default `run.ps1` (installs the 1.57.0 emulator APK) | camera feed + scanning UI |
+| ARCore missing | `adb -s <emulator> uninstall com.google.ar.core`, then `run.ps1 -SkipBuild` | install prompt / clear message, no crash |
+| ARCore too old | install an older `Google_Play_Services_for_AR_*_x86_for_emulator.apk` with `adb install -r -d` | update prompt, no crash |
+
+`run.ps1` reinstalls ARCore when it is missing, so for the "missing" case uninstall it *after*
+`run.ps1` has installed the app, then relaunch with
+`adb -s <emulator> shell am start -n com.lvonasek.arcore3dscanner/.ui.Initializator`.
+
+### Building APKs locally
+
+```powershell
+cd scanner
+$env:JAVA_HOME = (Get-ChildItem "$env:LOCALAPPDATA\Android\jdk" -Directory -Filter 'jdk-17*')[0].FullName
+.\gradlew.bat assembleDebug     # app\build\outputs\apk\debug\app-debug.apk (debug-keystore signed)
+.\gradlew.bat assembleRelease   # app\build\outputs\apk\release\app-release-unsigned.apk (R8-minified)
+```
+
+There is no `signingConfig` in the project, so the release APK is **unsigned**. Android won't install it until
+it is signed. For a local, release-like test, sign it with the debug keystore that Android tooling
+creates in `%USERPROFILE%\.android\debug.keystore`:
+
+```powershell
+$bt = "$env:LOCALAPPDATA\Android\Sdk\build-tools\33.0.1"
+& "$bt\zipalign.exe" -f -p 4 app\build\outputs\apk\release\app-release-unsigned.apk app-release-aligned.apk
+& "$bt\apksigner.bat" sign --ks "$env:USERPROFILE\.android\debug.keystore" --ks-pass pass:android --ks-key-alias androiddebugkey --out app-release-debugsigned.apk app-release-aligned.apk
+```
+
+For real GitHub releases, keep a private release keystore **outside the repo**. In CI,
+inject it as a base64 secret plus passwords and sign with `apksigner` in a release-only job.
+Keep the same key for every release, because Android refuses updates signed with a different key.
+No keys are committed here, and the CI draft does not use any secrets.
+
+### CI draft
+
+`.github/workflows/build.yml` builds the debug APK on every push or PR and uploads it as the
+`3dscanner-debug-apk` artifact. It uses JDK 17 and the same NDK, platform and build-tools as above, and needs no secrets.
+It hasn't run on GitHub yet because nothing has been pushed.
+
 ## Using the virtual scene
 
 In the emulator window, hold **Alt** (or **Option**) and use **W A S D Q E** plus the mouse to move the
