@@ -3,38 +3,59 @@ apply plugin: 'com.android.application'
 configurations { natives }
 def arcore_libpath = "../../arcore"
 
+// Version: CI passes -PversionCode=<int> -PversionName=<tag> for tagged releases.
+def appVersionCode = (project.findProperty('versionCode') ?: '220022') as int
+def appVersionName = (project.findProperty('versionName') ?: '2022-build_0022') as String
+
+// Fixed copy of the closed Tango3DR library, see fixTango3drSymtab below.
+def tango3drLinkDir = layout.buildDirectory.dir('tango3dr')
+
 android {
-    compileSdk = 33
+    namespace = "com.lvonasek.arcore3dscanner"
+    compileSdk = 35
+    // NDK r28+ links 16 KB-page-aligned ELF files by default (see also Android.mk).
+    ndkVersion = "28.2.13676358"
+
     defaultConfig {
         applicationId = "com.lvonasek.arcore3dscanner"
-        namespace ="com.lvonasek.arcore3dscanner"
-        minSdkVersion 24
-        targetSdkVersion 33
+        // 24: the floor for ARCore "AR Required" apps, and Android 15 refuses to
+        // install apps that target lower. Nothing in the code needs a higher level
+        // (lint NewApi passes at 24).
+        minSdk = 24
+        targetSdk = 35
+        versionCode = appVersionCode
+        versionName = appVersionName
         manifestPlaceholders = ['appAuthRedirectScheme': 'https://lvonasek.github.io/redirect.html']
-        multiDexEnabled true
+        multiDexEnabled = true
         ndk {
             abiFilters 'arm64-v8a'
         }
+        externalNativeBuild {
+            ndkBuild {
+                // See fixTango3drSymtab below.
+                arguments "TANGO3DR_LIB_DIR=" + tango3drLinkDir.get().asFile.absolutePath.replace(File.separator, '/')
+            }
+        }
     }
     buildFeatures {
-            buildConfig true
-        }
+        buildConfig = true
+    }
 
     externalNativeBuild {
         ndkBuild {
-            path 'src/main/jni/Android.mk'
+            path = 'src/main/jni/Android.mk'
         }
     }
     buildTypes {
         release {
-            minifyEnabled true
-            shrinkResources true
-            proguardFiles getDefaultProguardFile('proguard-android.txt'), '../proguard-rules.pro'
+            minifyEnabled = true
+            shrinkResources = true
+            proguardFiles getDefaultProguardFile('proguard-android-optimize.txt'), '../proguard-rules.pro'
         }
     }
     compileOptions {
-        sourceCompatibility JavaVersion.VERSION_1_8
-        targetCompatibility JavaVersion.VERSION_1_8
+        sourceCompatibility = JavaVersion.VERSION_17
+        targetCompatibility = JavaVersion.VERSION_17
     }
 
     sourceSets {
@@ -58,22 +79,62 @@ dependencies {
     implementation 'org.jcodec:jcodec-android:0.2.3'
 }
 
-task extractNativeLibraries() {
-    // Always extract, this insures the native libs are updated if the version changes.
-    outputs.upToDateWhen { false }
-    doFirst {
-        configurations.natives.files.each { f ->
-            copy {
-                from zipTree(f)
-                into arcore_libpath
-                include "jni/**/*"
+// Copies libarcore_sdk_c.so / libarcore_sdk_jni.so out of the ARCore AAR into
+// arcore/jni/, where ndk-build (arcore/Android.mk) links against them. The
+// committed copies in arcore/jni/ match the version above, so on a clean
+// checkout this changes nothing.
+def extractNativeLibraries = tasks.register('extractNativeLibraries', Copy) {
+    from { configurations.natives.collect { zipTree(it) } }
+    include 'jni/**/*'
+    into arcore_libpath
+}
+
+// libtango_3d_reconstruction.so (2018) has seven linker-defined symbols (_edata,
+// _end, __bss_start, ...) with LOCAL binding at .dynsym indices 3-9, while the
+// section header says the global part starts at index 3 (sh_info = 3). lld from
+// NDK r26+ rejects that ("invalid local symbol '_edata' in global part of symbol
+// table"); older lld only warned. This task writes a copy to build/tango3dr/
+// with sh_info moved past the local symbols. Only that 4-byte field of a section
+// header changes; section headers are not used by the Android loader at runtime,
+// so the loaded code and data are byte-identical to the original.
+def fixTango3drSymtab = tasks.register('fixTango3drSymtab') {
+    def src = file('../../third_party/tango_3d_reconstruction/lib/arm64-v8a/libtango_3d_reconstruction.so')
+    def dst = tango3drLinkDir.map { it.file('arm64-v8a/libtango_3d_reconstruction.so') }
+    inputs.file(src)
+    outputs.file(dst)
+    doLast {
+        byte[] b = src.bytes
+        def bb = java.nio.ByteBuffer.wrap(b).order(java.nio.ByteOrder.LITTLE_ENDIAN)
+        if (b[4] != 2 || b[5] != 1) throw new GradleException("$src: expected little-endian ELF64")
+        long shoff = bb.getLong(0x28)
+        int shentsize = bb.getShort(0x3a) & 0xffff
+        int shnum = bb.getShort(0x3c) & 0xffff
+        boolean found = false
+        for (int i = 0; i < shnum; i++) {
+            int sh = (int) (shoff + i * shentsize)
+            if (bb.getInt(sh + 4) != 11) continue // SHT_DYNSYM
+            found = true
+            long off = bb.getLong(sh + 0x18)
+            long ent = bb.getLong(sh + 0x38)
+            int count = (int) (bb.getLong(sh + 0x20) / ent)
+            int info = bb.getInt(sh + 0x2c)
+            int firstGlobal = info
+            while (firstGlobal < count && ((b[(int) (off + firstGlobal * ent) + 4] >> 4) & 0xf) == 0) firstGlobal++
+            for (int k = firstGlobal; k < count; k++) {
+                if (((b[(int) (off + k * ent) + 4] >> 4) & 0xf) == 0)
+                    throw new GradleException("$src: LOCAL symbol $k after global symbols; cannot fix with sh_info")
+            }
+            if (firstGlobal != info) {
+                logger.lifecycle("fixTango3drSymtab: .dynsym sh_info $info -> $firstGlobal")
+                bb.putInt(sh + 0x2c, firstGlobal)
             }
         }
+        if (!found) throw new GradleException("$src: no .dynsym section")
+        def out = dst.get().asFile
+        out.parentFile.mkdirs()
+        out.bytes = b
     }
 }
 
-tasks.whenTaskAdded {
-    task-> if (task.name.contains("external") && !task.name.contains("Clean")) {
-        task.dependsOn(extractNativeLibraries)
-    }
-}
+// Run both before anything else in the build (in particular before ndk-build).
+tasks.named('preBuild') { dependsOn extractNativeLibraries, fixTango3drSymtab }

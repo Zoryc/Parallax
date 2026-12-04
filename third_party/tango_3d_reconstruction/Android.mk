@@ -21,6 +21,13 @@ LOCAL_EXPORT_C_INCLUDES := $(LOCAL_PATH)/include
 ifneq ($(filter $(TARGET_ARCH_ABI), armeabi-v7a armeabi-v7a-hard),)
 LOCAL_SRC_FILES := lib/armeabi-v7a/libtango_3d_reconstruction.so
 else ifeq ($(TARGET_ARCH_ABI),arm64-v8a)
+ifdef TANGO3DR_LIB_DIR
+# Copy with a corrected .dynsym section header, made by the Gradle task
+# fixTango3drSymtab (scanner/app/build.gradle): lld from NDK r26+ rejects the
+# original. Only the section header differs; the loaded segments are identical.
+LOCAL_SRC_FILES := $(TANGO3DR_LIB_DIR)/arm64-v8a/libtango_3d_reconstruction.so
+else
 LOCAL_SRC_FILES := lib/arm64-v8a/libtango_3d_reconstruction.so
+endif
 endif
 include $(PREBUILT_SHARED_LIBRARY)
