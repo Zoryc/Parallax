@@ -12,6 +12,7 @@
 .EXAMPLE
   powershell -ExecutionPolicy Bypass -File tools\emulator\run.ps1
   powershell -ExecutionPolicy Bypass -File tools\emulator\run.ps1 -SkipBuild -WaitSeconds 60
+  powershell -ExecutionPolicy Bypass -File tools\emulator\run.ps1 -BuildOnly   # no emulator
 #>
 [CmdletBinding()]
 param(
@@ -24,6 +25,7 @@ param(
   [int]$BootTimeoutSeconds = 600,
   [int]$WaitSeconds = 30,
   [switch]$SkipBuild,
+  [switch]$BuildOnly,
   [switch]$NoWindow,
   [switch]$ColdBoot
 )
@@ -51,15 +53,36 @@ function Invoke-Adb { $old = $ErrorActionPreference; $ErrorActionPreference = 'C
 # --- Build (in parallel with the boot it is the slow part) ---------------------
 if (-not $SkipBuild) {
   Write-Step "Building debug APK (scanner\gradlew.bat assembleDebug)"
-  Push-Location (Join-Path $RepoRoot 'scanner')
+  # ndk-build (GNU make) cannot handle spaces in paths ("...\3d scanner\..."):
+  # it reports "APP_BUILD_SCRIPT points to an unknown file". Build through a
+  # temporary subst drive letter instead; it is removed again afterwards.
+  $buildRoot = $RepoRoot
+  $substDrive = $null
+  if ($RepoRoot -match ' ') {
+    $used = (Get-PSDrive -PSProvider FileSystem).Name
+    $letter = [char[]](80..90) | Where-Object { $used -notcontains [string]$_ } | Select-Object -First 1
+    if (-not $letter) { throw "Repo path contains a space and no free drive letter P..Z for subst" }
+    $substDrive = "${letter}:"
+    subst $substDrive $RepoRoot
+    if ($LASTEXITCODE -ne 0) { throw "subst $substDrive failed" }
+    $buildRoot = "$substDrive\"
+    Write-Host "Repo path has a space; building via $substDrive -> $RepoRoot"
+  }
+  # Plain string: Join-Path fails on a subst drive created after this session started.
+  $scannerDir = $buildRoot.TrimEnd('\') + '\scanner'
   try {
-    cmd /c "gradlew.bat assembleDebug --console=plain > `"$OutDir\gradle-build.txt`" 2>&1"
+    # cmd /c does not inherit PowerShell's Push-Location, so cd inside cmd.
+    # .\ is needed where NoDefaultCurrentDirectoryInExePath is set.
+    cmd /c "cd /d `"$scannerDir`" && .\gradlew.bat assembleDebug --console=plain > `"$OutDir\gradle-build.txt`" 2>&1"
     $buildExit = $LASTEXITCODE
-  } finally { Pop-Location }
+  } finally {
+    if ($substDrive) { subst $substDrive /D }
+  }
   Get-Content "$OutDir\gradle-build.txt" -Tail 15
   if ($buildExit -ne 0) { throw "Gradle build failed (exit $buildExit). See $OutDir\gradle-build.txt" }
 }
 if (-not (Test-Path $Apk)) { throw "APK not found: $Apk" }
+if ($BuildOnly) { Write-Host "Built: $Apk"; exit 0 }
 
 # --- Emulator ----------------------------------------------------------------
 Write-Step "Emulator $AvdName"

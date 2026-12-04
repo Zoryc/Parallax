@@ -66,14 +66,31 @@ Play Store access, that request fails. Cases to test on the emulator:
 
 ### Building APKs locally
 
+Easiest: `tools\emulator\run.ps1 -BuildOnly` builds the debug APK without touching the emulator.
+
+By hand:
+
 ```powershell
-cd scanner
 $env:JAVA_HOME = (Get-ChildItem "$env:LOCALAPPDATA\Android\jdk" -Directory -Filter 'jdk-17*')[0].FullName
+# ndk-build fails when the checkout path contains a space (e.g. "...\3d scanner\..."):
+# "APP_BUILD_SCRIPT points to an unknown file". Map a drive letter first:
+subst P: (Resolve-Path .).Path      # run from the repo root; skip if the path has no spaces
+cd P:\scanner
 .\gradlew.bat assembleDebug     # app\build\outputs\apk\debug\app-debug.apk (debug-keystore signed)
-.\gradlew.bat assembleRelease   # app\build\outputs\apk\release\app-release-unsigned.apk (R8-minified)
+.\gradlew.bat assembleRelease   # see "Known issue" below
+cd C:\; subst P: /D
 ```
 
-There is no `signingConfig` in the project, so the release APK is **unsigned**. Android won't install it until
+The APK contains `arm64-v8a` native code only (about 37 MB for debug).
+
+**Known issue: `assembleRelease` currently fails** at `:app:minifyReleaseWithR8`. The error is
+`NoSuchFileException ...\intermediates\merged_java_res\release\base.jar`: in the full build,
+`mergeReleaseJavaResource` deletes its old jar and writes no new one. Run alone,
+the same task does write the jar. Bumping AGP to 8.1.4 and adding a placeholder Java resource
+did not help. Until this is fixed, the **debug APK is the one to sideload and test**. A
+release-style APK needs this R8 issue fixed first, or a release build with `minifyEnabled false`.
+
+There is no `signingConfig` in the project, so a release APK is **unsigned**. Android won't install it until
 it is signed. For a local, release-like test, sign it with the debug keystore that Android tooling
 creates in `%USERPROFILE%\.android\debug.keystore`:
 
@@ -113,4 +130,22 @@ wall/table images.
 
 ## Results / known issues
 
-(filled in from the last verified run, see below)
+Status on 2026-12-04 (Windows 11, i5-11400F, WHPX):
+
+- **Build:** `run.ps1 -BuildOnly` builds `app-debug.apk` (37.5 MB, `arm64-v8a` only) with **no source
+  or Gradle changes**. The only environment fixes are JDK 17 and the subst drive for paths with spaces.
+- **Release build:** fails in R8 (see "Known issue" above).
+- **Emulator smoke test: not run yet.** The user paused it before the first boot finished.
+- **Expected ABI problem:** the app's native code can only be built for ARM.
+  `libtango_3d_reconstruction.so` (closed-source), the prebuilt OpenCV `.a` files and Huawei AR Engine
+  exist only for `arm64-v8a`/`armeabi-v7a`. So:
+  - the APK can run on the x86_64 emulator only through Android's ARM→x86 translation. The
+    API 33 Play image's `build.prop` lists `abilist=x86_64` only, while the API 31 and 37 images on this PC list
+    `x86_64,arm64-v8a`. Check `adb shell getprop ro.product.cpu.abilist` on the booted AVD, and switch
+    the AVD to another API level (`setup.ps1 -ApiLevel 34 -AvdName ...`) if `arm64-v8a` is missing;
+  - the ARCore emulator APK ships only `x86`/`x86_64` `libarcore_c.so`, which a translated ARM process
+    probably can't load, so ARCore session creation is likely to fail in the emulator even when the app
+    launches. In that case, use the emulator for UI, file and sideload flows, and use a real ARM phone for
+    scanning.
+- `common/arcore/arcore.cc` doesn't check the status of `ArSession_create*`, so a failed session
+  probably crashes instead of showing an error.
