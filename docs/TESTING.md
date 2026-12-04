@@ -1,4 +1,119 @@
-# Testing 3DLiveScanner on the Android emulator (Windows)
+# Building and testing 3DLiveScanner (Windows)
+
+Toolchain (since the step 1 "foundation" work): AGP 9.5.3, Gradle 9.9.3 (wrapper, checksum-pinned),
+JDK 17, NDK r28c `28.2.13676358` (pinned), compileSdk/targetSdk 35, minSdk 26, ARCore SDK 1.57.0.
+Every native library in the APK is 16 KB page-size compatible (`tools/check_16kb.py`).
+
+## Building APKs
+
+```powershell
+powershell -ExecutionPolicy Bypass -File tools\build.ps1                                   # assembleDebug
+powershell -ExecutionPolicy Bypass -File tools\build.ps1 -Tasks "assembleDebug assembleRelease"
+powershell -ExecutionPolicy Bypass -File tools\build.ps1 -Tasks "lintDebug" -SkipCheck
+```
+
+`tools\build.ps1` uses JDK 17 from `%LOCALAPPDATA%\Android\jdk`, maps the repo to a free drive
+letter with `subst` when its path has a space (ndk-build cannot handle `...\3d scanner\...`), runs
+the Gradle tasks, removes the drive again, and then runs the 16 KB check on every APK it finds.
+The Gradle log goes to `%TEMP%\3dscanner-build-<timestamp>.txt` (or `-Log <file>`).
+
+Outputs (`arm64-v8a` only):
+
+| APK | Signed with | Size |
+|---|---|---|
+| `scanner\app\build\outputs\apk\debug\app-debug.apk` | local debug key | about 48 MB |
+| `scanner\app\build\outputs\apk\release\app-release.apk` | release key if configured, otherwise the local debug key | about 33 MB (R8 + resource shrinking) |
+
+Two build details worth knowing:
+
+- The 2018 `libtango_3d_reconstruction.so` is rejected by the lld in NDK r26+ ("invalid local symbol
+  '_edata' in global part of symbol table"). The Gradle task `fixTango3drSymtab` writes a copy to
+  `scanner/app/build/tango3dr/` whose `.dynsym` section header has `sh_info` 10 instead of 3; nothing
+  else differs, and section headers are not used at runtime. ndk-build links and packages that copy.
+- `extractNativeLibraries` copies `libarcore_sdk_c.so` / `libarcore_sdk_jni.so` from the ARCore AAR
+  into `arcore/jni/` before ndk-build. The committed copies are identical (ARCore 1.57.0), so a build
+  leaves the tree clean.
+
+### 16 KB page-size check
+
+```powershell
+python tools\check_16kb.py scanner\app\build\outputs\apk\debug\app-debug.apk
+& "$env:LOCALAPPDATA\Android\Sdk\build-tools\35.0.0\zipalign.exe" -c -P 16 -v 4 scanner\app\build\outputs\apk\debug\app-debug.apk
+```
+
+`check_16kb.py` takes APKs, AARs, `.so` files or directories. For each 64-bit `.so` it requires every
+`PT_LOAD` `p_align` to be a multiple of 16384 and `p_offset == p_vaddr (mod 16384)`; for an APK it also
+requires each stored `.so` to start at a 16 KB zip offset. When it finds an NDK (via `ANDROID_HOME`) it
+cross-checks the alignments with `llvm-readelf -lW`. Exit code 1 on any failure. Current result,
+debug and release: 9/9 pass (our libs, `libc++_shared.so` and ARCore 1.57 at 0x4000; Tango3DR,
+AR Engine and GVR at 0x10000).
+
+### Release build and signing
+
+`assembleRelease` works since the move to AGP 9.5.3. The old failure (`NoSuchFileException
+merged_java_res/release/base.jar` in `minifyReleaseWithR8`) came from AGP 8.1.1, which declared that jar
+as both an input and an output of the R8 task, so it was removed before R8 read it. It had nothing to do
+with the path or `subst`.
+
+The release signing config reads (environment variable / Gradle property):
+
+| Environment | Gradle property | Meaning |
+|---|---|---|
+| `SCANNER_KEYSTORE_FILE` | `scanner.keystore.file` | path to the keystore |
+| `SCANNER_KEYSTORE_PASSWORD` | `scanner.keystore.password` | keystore password |
+| `SCANNER_KEY_ALIAS` | `scanner.key.alias` | key alias |
+| `SCANNER_KEY_PASSWORD` | `scanner.key.password` | key password |
+
+Put the properties in `%USERPROFILE%\.gradle\gradle.properties`, never in the repo. Without them the
+release APK is signed with the local debug key (Gradle prints a warning): fine for testing, not for
+publishing. `-PrequireReleaseKey=true` makes a missing key an error (the CI release job uses it).
+`-PversionCode=<int> -PversionName=<text>` override the version (default 220022 / `2022-build_0022`).
+
+Keep the release key forever and back it up offline: sideloaded users can only update when the
+signature matches. No key exists in this repo.
+
+### CI draft (`.github/workflows/build.yml`, never run: nothing has been pushed)
+
+- **build** (push, PR): `assembleDebug lintDebug`, `check_16kb.py`, `zipalign -c -P 16`; uploads the
+  debug APK and the lint report as artifacts. No secrets.
+- **release** (tag `vX.Y.Z`): versionName `X.Y.Z`, versionCode `X*1000000 + Y*1000 + Z`; decodes the
+  keystore from secret `SCANNER_KEYSTORE_BASE64` and passes `SCANNER_KEYSTORE_PASSWORD`,
+  `SCANNER_KEY_ALIAS`, `SCANNER_KEY_PASSWORD`; `assembleRelease -PrequireReleaseKey=true`; checks 16 KB,
+  zipalign and `apksigner verify` (fails if debug-signed); `gh release create` with
+  `3DLiveScanner-vX.Y.Z.apk` and `SHA256SUMS`, and the signing-certificate SHA-256 in the notes.
+
+To enable it: create the four repository secrets above (base64 of the keystore:
+`[Convert]::ToBase64String([IO.File]::ReadAllBytes('release.jks'))`), push, then push a tag `v1.0.0`.
+
+## Testing on a real phone
+
+The emulator cannot test scanning (see below), so a real ARM phone is the test device.
+
+```powershell
+$adb = "$env:LOCALAPPDATA\Android\Sdk\platform-tools\adb.exe"
+& $adb -s <serial> install -r scanner\app\build\outputs\apk\debug\app-debug.apk
+& $adb -s <serial> shell am start -n com.lvonasek.arcore3dscanner/.ui.Initializator
+```
+
+An APK signed with a different key (for example the original GitHub release, or one built on another
+PC) cannot be updated in place: `INSTALL_FAILED_UPDATE_INCOMPATIBLE`. Uninstalling resets the app's
+settings; scans in `/sdcard/Documents/3D Live Scanner/` stay.
+
+After a scan, collect the log without clearing the shared log buffer, and compare the mesh with a
+baseline:
+
+```powershell
+& $adb -s <serial> logcat -d -v threadtime -T "<MM-DD HH:MM:SS.000 at launch>" > logcat_full.txt
+Select-String -Path logcat_full.txt -Pattern "spherical_rectifier" | Measure-Object   # ARCore depth RET_CHECK errors
+python tools\mesh_stats.py <baseline>.obj <new>.obj
+```
+
+`tools/mesh_stats.py` reports triangles, connected components after welding vertices (0.5 mm),
+the share of open (boundary) edges, non-manifold edges, area, and a texture-sharpness measure
+(variance of the Laplacian over used texels) per texture. Scans go to `scans/<timestamp>/`, which is
+not committed.
+
+## Emulator
 
 Two scripts in `tools/emulator/` set up the SDK and an ARCore emulator, build the app, and run it.
 
@@ -29,10 +144,10 @@ The exit code is 0 when the app process is alive and logcat shows no crash.
 
 | Item | Version | Where |
 |---|---|---|
-| JDK | Temurin 17 (Gradle 8.0 + AGP 8.1.1 do not run on JDK 21+; Android Studio ships JDK 25) | `%LOCALAPPDATA%\Android\jdk\jdk-17*` |
-| SDK platform | `platforms;android-33` | `%LOCALAPPDATA%\Android\Sdk` |
-| Build tools | `build-tools;33.0.1` (AGP 8.1.1 default) | 〃 |
-| NDK | `ndk;25.1.8937393` (AGP 8.1.1 default; the app uses ndk-build, so no CMake) | 〃 |
+| JDK | Temurin 17 | `%LOCALAPPDATA%\Android\jdk\jdk-17*` |
+| SDK platform | `platforms;android-35` | `%LOCALAPPDATA%\Android\Sdk` |
+| Build tools | `build-tools;35.0.0` | 〃 |
+| NDK | `ndk;28.2.13676358` (r28c, pinned in `scanner/app/build.gradle`; the app uses ndk-build, so no CMake) | 〃 |
 | System image | `system-images;android-33;google_apis_playstore;x86_64` | 〃 |
 | ARCore | `Google_Play_Services_for_AR_1.57.0_x86_for_emulator.apk` from the official [arcore-android-sdk releases](https://github.com/google-ar/arcore-android-sdk/releases) | `%LOCALAPPDATA%\Android\3dscanner-cache` |
 
@@ -43,73 +158,30 @@ host GPU, 4 GB RAM, 8 GB data partition. This follows
 Hardware acceleration: the emulator needs WHPX (Windows Hypervisor Platform) or AEHD.
 `emulator -accel-check` must report `usable`. `setup.ps1` prints the result.
 
-## Distribution: GitHub APKs only (no Play Store)
+### Distribution: GitHub APKs only (no Play Store)
 
 The app is shipped as an APK on GitHub releases, and users sideload it. Test it the same way:
 `run.ps1` installs with `adb install -r -g <apk>`, which is the same path a user's
 "install unknown app" takes, minus the confirmation dialog.
 
 Because there is no Play Store listing, nothing installs **Google Play Services for AR** for the user automatically.
-The app declares `com.google.ar.core` as `optional` and calls
-`ArCoreApk.requestInstall()`, which opens the Play Store page for ARCore. On a phone without
-Play Store access, that request fails. Cases to test on the emulator:
+The app declares `com.google.ar.core` as `optional`. It picks the AR back end with
+`ArCoreApk.checkAvailability` (`Compatibility.shouldUseHuawei`): ARCore on every phone ARCore supports,
+whether or not the Play Store is installed; Huawei AR Engine only on phones without ARCore support that
+are Huawei/Honor or have the AR Engine service. On start (and when a scan is started) it calls
+`ArCoreApk.requestInstall()`. If ARCore cannot be installed or updated that way (no Play Store, or the
+user declined), a dialog says whether ARCore is missing or too old and links to Google's ARCore APK on
+GitHub and to the supported-devices list. Cases to test on the emulator:
 
 | Case | How to set it up | Expected |
 |---|---|---|
 | ARCore present | default `run.ps1` (installs the 1.57.0 emulator APK) | camera feed + scanning UI |
-| ARCore missing | `adb -s <emulator> uninstall com.google.ar.core`, then `run.ps1 -SkipBuild` | install prompt / clear message, no crash |
-| ARCore too old | install an older `Google_Play_Services_for_AR_*_x86_for_emulator.apk` with `adb install -r -d` | update prompt, no crash |
+| ARCore missing | `adb -s <emulator> uninstall com.google.ar.core`, then `run.ps1 -SkipBuild` | install prompt; if that fails, the "ARCore missing" dialog; no crash |
+| ARCore too old | install an older `Google_Play_Services_for_AR_*_x86_for_emulator.apk` with `adb install -r -d` | update prompt; if that fails, the "too old" dialog; no crash |
 
 `run.ps1` reinstalls ARCore when it is missing, so for the "missing" case uninstall it *after*
 `run.ps1` has installed the app, then relaunch with
 `adb -s <emulator> shell am start -n com.lvonasek.arcore3dscanner/.ui.Initializator`.
-
-### Building APKs locally
-
-Easiest: `tools\emulator\run.ps1 -BuildOnly` builds the debug APK without touching the emulator.
-
-By hand:
-
-```powershell
-$env:JAVA_HOME = (Get-ChildItem "$env:LOCALAPPDATA\Android\jdk" -Directory -Filter 'jdk-17*')[0].FullName
-# ndk-build fails when the checkout path contains a space (e.g. "...\3d scanner\..."):
-# "APP_BUILD_SCRIPT points to an unknown file". Map a drive letter first:
-subst P: (Resolve-Path .).Path      # run from the repo root; skip if the path has no spaces
-cd P:\scanner
-.\gradlew.bat assembleDebug     # app\build\outputs\apk\debug\app-debug.apk (debug-keystore signed)
-.\gradlew.bat assembleRelease   # see "Known issue" below
-cd C:\; subst P: /D
-```
-
-The APK contains `arm64-v8a` native code only (about 37 MB for debug).
-
-**Known issue: `assembleRelease` currently fails** at `:app:minifyReleaseWithR8`. The error is
-`NoSuchFileException ...\intermediates\merged_java_res\release\base.jar`: in the full build,
-`mergeReleaseJavaResource` deletes its old jar and writes no new one. Run alone,
-the same task does write the jar. Bumping AGP to 8.1.4 and adding a placeholder Java resource
-did not help. Until this is fixed, the **debug APK is the one to sideload and test**. A
-release-style APK needs this R8 issue fixed first, or a release build with `minifyEnabled false`.
-
-There is no `signingConfig` in the project, so a release APK is **unsigned**. Android won't install it until
-it is signed. For a local, release-like test, sign it with the debug keystore that Android tooling
-creates in `%USERPROFILE%\.android\debug.keystore`:
-
-```powershell
-$bt = "$env:LOCALAPPDATA\Android\Sdk\build-tools\33.0.1"
-& "$bt\zipalign.exe" -f -p 4 app\build\outputs\apk\release\app-release-unsigned.apk app-release-aligned.apk
-& "$bt\apksigner.bat" sign --ks "$env:USERPROFILE\.android\debug.keystore" --ks-pass pass:android --ks-key-alias androiddebugkey --out app-release-debugsigned.apk app-release-aligned.apk
-```
-
-For real GitHub releases, keep a private release keystore **outside the repo**. In CI,
-inject it as a base64 secret plus passwords and sign with `apksigner` in a release-only job.
-Keep the same key for every release, because Android refuses updates signed with a different key.
-No keys are committed here, and the CI draft does not use any secrets.
-
-### CI draft
-
-`.github/workflows/build.yml` builds the debug APK on every push or PR and uploads it as the
-`3dscanner-debug-apk` artifact. It uses JDK 17 and the same NDK, platform and build-tools as above, and needs no secrets.
-It hasn't run on GitHub yet because nothing has been pushed.
 
 ## Using the virtual scene
 
@@ -121,7 +193,7 @@ wall/table images.
 
 - **No real depth.** The VirtualScene camera renders a synthetic room. ARCore's depth-from-motion
   runs on those rendered frames, so its quality says little about a real phone camera.
-  The target phones have no LiDAR/ToF, so depth-from-motion (`AR_DEPTH_MODE_AUTOMATIC` / `ALWAYS_ENABLED`) is
+  The target phones have no LiDAR/ToF, so depth-from-motion (`AR_DEPTH_MODE_AUTOMATIC`) is
   the path that matters. The emulator can only show that the code path runs, not how well it reconstructs.
 - **Performance is not representative.** The emulator is x86_64 on a desktop CPU/GPU.
   See the ABI note below. Frame rate, thermal throttling and memory pressure all differ from a phone.
@@ -130,22 +202,14 @@ wall/table images.
 
 ## Results / known issues
 
-Status on 2026-12-04 (Windows 11, i5-11400F, WHPX):
+Status on 2026-12-04 (Windows 11, i5-11400F):
 
-- **Build:** `run.ps1 -BuildOnly` builds `app-debug.apk` (37.5 MB, `arm64-v8a` only) with **no source
-  or Gradle changes**. The only environment fixes are JDK 17 and the subst drive for paths with spaces.
-- **Release build:** fails in R8 (see "Known issue" above).
-- **Emulator smoke test: not run yet.** The user paused it before the first boot finished.
-- **Expected ABI problem:** the app's native code can only be built for ARM.
-  `libtango_3d_reconstruction.so` (closed-source), the prebuilt OpenCV `.a` files and Huawei AR Engine
-  exist only for `arm64-v8a`/`armeabi-v7a`. So:
-  - the APK can run on the x86_64 emulator only through Android's ARM→x86 translation. The
-    API 33 Play image's `build.prop` lists `abilist=x86_64` only, while the API 31 and 37 images on this PC list
-    `x86_64,arm64-v8a`. Check `adb shell getprop ro.product.cpu.abilist` on the booted AVD, and switch
-    the AVD to another API level (`setup.ps1 -ApiLevel 34 -AvdName ...`) if `arm64-v8a` is missing;
-  - the ARCore emulator APK ships only `x86`/`x86_64` `libarcore_c.so`, which a translated ARM process
-    probably can't load, so ARCore session creation is likely to fail in the emulator even when the app
-    launches. In that case, use the emulator for UI, file and sideload flows, and use a real ARM phone for
-    scanning.
-- `common/arcore/arcore.cc` doesn't check the status of `ArSession_create*`, so a failed session
-  probably crashes instead of showing an error.
+- **Build:** debug and release APKs build with `tools\build.ps1`; 16 KB check 9/9 on both;
+  `lintDebug` 0 errors.
+- **Emulator smoke test: not run.** The user paused it.
+- **ARM-only native code:** `libtango_3d_reconstruction.so` (closed source), the prebuilt OpenCV `.a`
+  files and Huawei AR Engine exist only for `arm64-v8a`/`armeabi-v7a`, and the ARCore emulator APK ships
+  only `x86`/`x86_64` `libarcore_c.so`. Expect ARCore session creation to fail in the x86_64 emulator
+  even if the app launches; use the emulator for UI, file and sideload flows, and a real phone for
+  scanning. `arcore.cc` now logs a failed `ArSession_create`, but the native code still does not stop
+  when it fails.

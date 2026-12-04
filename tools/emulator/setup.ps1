@@ -4,8 +4,8 @@
 
 .DESCRIPTION
   Idempotent. Installs only what is missing:
-    * SDK packages via sdkmanager: platform-tools, emulator, platforms;android-33,
-      build-tools;33.0.1, ndk;25.1.8937393 (AGP 8.1.1 defaults) and the
+    * SDK packages via sdkmanager: platform-tools, emulator, platforms;android-35,
+      build-tools;35.0.0, ndk;28.2.13676358 (compileSdk / ndkVersion of scanner/app/build.gradle) and the
       Google Play x86_64 system image (API 33 by default).
     * Temurin JDK 17 (Gradle 8.0 / AGP 8.1.1 cannot run on JDK 21+).
     * The official ARCore emulator APK (Google Play Services for AR, x86).
@@ -32,8 +32,8 @@ param(
 
 $ErrorActionPreference = 'Stop'
 $RepoRoot = (Resolve-Path "$PSScriptRoot\..\..").Path
-$NdkVersion = '25.1.8937393'
-$BuildTools = '33.0.1'
+$NdkVersion = '28.2.13676358'  # keep in sync with ndkVersion in scanner/app/build.gradle
+$BuildTools = '35.0.0'
 $SystemImage = "system-images;android-$ApiLevel;google_apis_playstore;x86_64"
 
 function Write-Step($msg) { Write-Host "==> $msg" -ForegroundColor Cyan }
