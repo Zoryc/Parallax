@@ -4,18 +4,25 @@
 
 namespace oc {
 
+    // Depth mode for camera-only (depth-from-motion) sessions.
+    static const ArDepthMode kCameraOnlyDepthMode = AR_DEPTH_MODE_AUTOMATIC;
+
     ARCore::ARCore(void *env, void *context, bool faceMode, bool depthCamera) {
         useDepthRaw = false;
 #ifndef ARCORE_BACKPORT
         if (env && context) {
+            // ARCore 1.57: the private AR_SESSION_FEATURE_DO_NOT_USE_ACTIVE_DEPTH_SENSOR (5),
+            // which had been added by hand to the old 1.31 header, is not part of the public
+            // API, so camera-only (SfM) sessions now use plain ArSession_create.
+            ArStatus status;
             if (faceMode) {
                 ArSessionFeature features[2] = {AR_SESSION_FEATURE_FRONT_CAMERA, AR_SESSION_FEATURE_END_OF_LIST};
-                ArSession_createWithFeatures(env, context, features, &ar_session_);
-            } else if (!depthCamera) {
-                ArSessionFeature features[2] = {AR_SESSION_FEATURE_DO_NOT_USE_ACTIVE_DEPTH_SENSOR, AR_SESSION_FEATURE_END_OF_LIST};
-                ArSession_createWithFeatures(env, context, features, &ar_session_);
+                status = ArSession_createWithFeatures(env, context, features, &ar_session_);
             } else {
-                ArSession_create(env, context, &ar_session_);
+                status = ArSession_create(env, context, &ar_session_);
+            }
+            if (status != AR_SUCCESS) {
+                LOGE("ArSession_create failed: %d", status);
             }
 
             ArConfig *ar_config = nullptr;
@@ -29,7 +36,9 @@ namespace oc {
                 if (depthCamera) {
                     ArConfig_setDepthMode(ar_session_, ar_config, AR_DEPTH_MODE_RAW_DEPTH_ONLY);
                 } else {
-                    ArConfig_setDepthMode(ar_session_, ar_config, AR_DEPTH_MODE_ALWAYS_ENABLED);
+                    // The old header had a private AR_DEPTH_MODE_ALWAYS_ENABLED (4); the public
+                    // 1.57 API has AUTOMATIC, which also provides the raw depth used below.
+                    ArConfig_setDepthMode(ar_session_, ar_config, kCameraOnlyDepthMode);
                 }
             }
             ArConfig_setUpdateMode(ar_session_, ar_config, AR_UPDATE_MODE_BLOCKING);
@@ -38,7 +47,7 @@ namespace oc {
             ArFrame_create(ar_session_, &ar_frame_);
 
             int out_is_supported = 0;
-            ArSession_isDepthModeSupported(ar_session_, AR_DEPTH_MODE_ALWAYS_ENABLED, &out_is_supported);
+            ArSession_isDepthModeSupported(ar_session_, kCameraOnlyDepthMode, &out_is_supported);
             useDepth = (out_is_supported != 0) || depthCamera;
         } else
 #endif
