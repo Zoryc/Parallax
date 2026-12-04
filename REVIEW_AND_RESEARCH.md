@@ -8,9 +8,9 @@ This is an analysis only. No source file was changed. Every `path:line` referenc
 
 1. **Camera-only phones.** The phones have **no LiDAR and no ToF depth sensor**, only an RGB camera and an IMU. ToF and Camera2 `DEPTH16` paths are out of scope. Code that assumes or favours ToF is flagged in section 3.6.
 2. **On-phone processing only.** Nothing runs on a PC or in the cloud.
-3. **Distribution through GitHub only.** The app ships as sideloaded APKs from GitHub, not through the Play Store. Play-only services and Play's target-SDK policy don't apply. The consequences are in section 8.
+3. **Distribution through GitHub only.** The app ships as sideloaded APKs from GitHub, not through the Play Store. Play-only services and Play's target-SDK policy don't apply. The consequences are in section 7.
 
-Section 7 assesses the languages and tech stack.
+Section 6 assesses the languages and tech stack.
 
 How the evidence was gathered:
 
@@ -145,7 +145,7 @@ Severity scale: **Critical** limits scan quality or app viability. **High** is a
 - *Fix:*
   - Move to the latest ARCore and re-check alignment with the same ELF check. I did not verify which ARCore version first ships 16 KB-aligned libraries. CalculatedCausality reports a passing `zipalign -c -P 16` check with ARCore 1.56.0 and NDK r28c (section 5).
   - Pin `ndkVersion` to r28 or later and move to AGP ≥ 8.5.1, which gives 16 KB alignment by default.
-  - For targetSdk, see section 8.5. In short, use 35: it is current enough for behaviour and permissions and has no store constraint.
+  - For targetSdk, see section 7.5. In short, use 35: it is current enough for behaviour and permissions and has no store constraint.
 
 **A3. High: obsolete build stack and committed machine-local files.**
 - *Where:*
@@ -177,7 +177,7 @@ Severity scale: **Critical** limits scan quality or app viability. **High** is a
 
 **A6. Medium: the manifest contradicts the Huawei and optional-ARCore support.**
 - *Where:* `uses-feature android.hardware.camera.ar required="true"` (`scanner/app/src/main/AndroidManifest.xml:14`), while `com.google.ar.core` is declared `optional` (`scanner/app/src/main/AndroidManifest.xml:128`) and AR Engine is supported.
-- *Impact:* With GitHub-only distribution there is no Play filtering, so this tag only misleads. The real gating has to happen at runtime (section 8.2).
+- *Impact:* With GitHub-only distribution there is no Play filtering, so this tag only misleads. The real gating has to happen at runtime (section 7.2).
 - *Fix:* Set `required="false"` and gate at runtime with `ArCoreApk.checkAvailability`.
 
 **A7. Low: unused or abandoned dependencies inflate the repo and APK.**
@@ -382,7 +382,7 @@ On a camera-only phone the app runs `GOOGLE_SFM` mode (mode 0, `scanner/app/src/
 | T2 | `common/arcore/arcore.cc:636` | `minConfidence = has_depth_sensor ? 32 : 128` | 128 is Google's suggested threshold, so this is correct. But hard thresholds discard most pixels on weak texture. | Use confidence as a fusion **weight** rather than only a cut-off |
 | T3 | `scanner/app/src/main/java/com/lvonasek/arcore3dscanner/main/Main.java:157` | `holes = mode == 3` | The `Retango` densifier and hole filler run only for Huawei SfM, never for Google SfM. (Given bug R9, that is partly a blessing.) | Replace with learned or MVS densification (sections 4.4 and 4.4b) |
 | T4 | `scanner/app/src/main/java/com/lvonasek/arcore3dscanner/main/Main.java:126-129` | If ARCore Depth isn't supported, `mRes *= 1.5f` and `useDepth` is false, so only sparse SLAM feature points are fused (`common/arcore/arcore.cc:41-42,569-585`) | Phones without Depth API support produce very sparse, holey meshes | Add a learned-depth path (section 4.4) for phones without ARCore Depth |
-| T5 | `common/ar/com/lvonasek/utils/Compatibility.java:109-121`, `common/ar/com/lvonasek/utils/Compatibility.java:123-139`, `common/ar/com/lvonasek/utils/Compatibility.java:177-179` | `isGoogleDepthSupported` returns false if the Play Store app is absent. `shouldUseHuawei` returns true when the Play Store is absent. | On a sideloaded install on a phone without the Play Store but with ARCore installed, depth is disabled and AR Engine is chosen even on non-Huawei phones | Detect with `ArCoreApk.checkAvailability`, not with Play Store presence (section 8.2) |
+| T5 | `common/ar/com/lvonasek/utils/Compatibility.java:109-121`, `common/ar/com/lvonasek/utils/Compatibility.java:123-139`, `common/ar/com/lvonasek/utils/Compatibility.java:177-179` | `isGoogleDepthSupported` returns false if the Play Store app is absent. `shouldUseHuawei` returns true when the Play Store is absent. | On a sideloaded install on a phone without the Play Store but with ARCore installed, depth is disabled and AR Engine is chosen even on non-Huawei phones | Detect with `ArCoreApk.checkAvailability`, not with Play Store presence (section 7.2) |
 | T6 | `common/arcore/arcore.cc:30-33`, `common/arcore/arcore.cc:41` | ToF uses `RAW_DEPTH_ONLY`. Camera-only uses the undocumented `AR_DEPTH_MODE_ALWAYS_ENABLED` (`arcore/include/arcore_c_api.h:1242`), and support is checked only for that mode | Relies on an undocumented enum | Use `AR_DEPTH_MODE_AUTOMATIC` (which also provides raw depth) and check its support |
 | T7 | `common/arcore/arcore.cc:651`, `common/arcore/arengine.cc:526` | ToF-only centre crop; DEPTH16 13-bit decoding | Dead code on target phones | Keep for legacy devices or remove (ToF is out of scope) |
 | T8 | `scanner/app/src/main/java/com/lvonasek/arcore3dscanner/main/Main.java:116-117`, `common/arcore/service.h:14-21` | `GOOGLE_TOF` and `HUAWEI_TOF` modes and their settings toggle | UI complexity for hardware the target phones don't have | Hide behind capability detection or remove |
@@ -453,7 +453,7 @@ The target phones have no ToF, so this path is **not recommended**. The facts ar
 
 ### 4.3 Huawei AR Engine
 
-Huawei's Maven metadata lists only `arenginesdk` **4.0.0.5**, last updated 2022-12-19 ([maven-metadata.xml](https://developer.huawei.com/repo/com/huawei/hms/arenginesdk/maven-metadata.xml)). The project pins 3.5.0.1 (`scanner/app/build.gradle:53`). New Huawei phones run HarmonyOS NEXT, where AR Engine is an ArkTS/C kit, so supporting them needs a separate port (**UNVERIFIED** detail). **Verdict:** freeze the AR Engine path in maintenance mode. Its value for this target is pose tracking on older Huawei phones that have no Google services (`HUAWEI_SFM` mode), not ToF. Fix the confidence bug (R10) and leave it otherwise. Section 8.2 covers how a GitHub build ships it.
+Huawei's Maven metadata lists only `arenginesdk` **4.0.0.5**, last updated 2022-12-19 ([maven-metadata.xml](https://developer.huawei.com/repo/com/huawei/hms/arenginesdk/maven-metadata.xml)). The project pins 3.5.0.1 (`scanner/app/build.gradle:53`). New Huawei phones run HarmonyOS NEXT, where AR Engine is an ArkTS/C kit, so supporting them needs a separate port (**UNVERIFIED** detail). **Verdict:** freeze the AR Engine path in maintenance mode. Its value for this target is pose tracking on older Huawei phones that have no Google services (`HUAWEI_SFM` mode), not ToF. Fix the confidence bug (R10) and leave it otherwise. Section 7.2 covers how a GitHub build ships it.
 
 ### 4.4 On-device learned depth (monocular, metric, completion)
 
@@ -501,7 +501,7 @@ ARCore gives a metric 6-DoF pose for every frame. The app already stores one per
   - 2026 GPUs are far faster than the hardware those papers used.
 - **Reusable code and licences** (checked through the GitHub API on 2026-12-04):
   - [COLMAP](https://github.com/colmap/colmap) is new-BSD (LICENSE re-read), but its PatchMatch stereo is CUDA (`src/colmap/mvs/patch_match_cuda.cu`), so it can't run on phone GPUs.
-  - [OpenMVS](https://github.com/cdcseacave/openMVS) is **AGPL-3.0**. Including it would force the whole app under AGPL (section 8.4).
+  - [OpenMVS](https://github.com/cdcseacave/openMVS) is **AGPL-3.0**. Including it would force the whole app under AGPL (section 7.4).
   - Niantic's learned MVS models [SimpleRecon](https://github.com/nianticlabs/simplerecon) and [MVSAnywhere](https://github.com/nianticlabs/mvsanywhere) are **"All rights reserved" / non-commercial only** (LICENSE re-read). Avoid them.
 - **Recommendation:** write a small GLES 3.1 compute plane-sweep with ZNCC cost over 3–5 neighbouring keyframes, at a quarter of full resolution. Its depth goes into the same confidence-weighted fusion.
 - **Effort:** M–L. **Gain:** medium to high on textured objects. It shares infrastructure (GLES compute, CPU camera frames) with sections 4.5 and 4.6.
@@ -550,7 +550,7 @@ ARCore gives a metric 6-DoF pose for every frame. The app already stores one per
 
 ### 4.8 Comparison table
 
-Feasibility notes: "mid" means a 2023–2025 mid-range phone; "flag" means a current Snapdragon 8-class phone. **All rows assume a camera-only phone (no LiDAR, no ToF).** Licences are judged for public redistribution on GitHub alongside this Apache-2.0 app (section 8.4).
+Feasibility notes: "mid" means a 2023–2025 mid-range phone; "flag" means a current Snapdragon 8-class phone. **All rows assume a camera-only phone (no LiDAR, no ToF).** Licences are judged for public redistribution on GitHub alongside this Apache-2.0 app (section 7.4).
 
 | Approach | Mid-range | Flagship | Effort | Licence | Expected quality gain | Primary link |
 |---|---|---|---|---|---|---|
@@ -576,7 +576,7 @@ Feasibility notes: "mid" means a 2023–2025 mid-range phone; "flag" means a cur
 ### 4.9 Recommended roadmap
 
 **Quick wins** (days each, no new dependencies):
-1. Fix the build and release pipeline: remove `scanner/local.properties` from git, pin the NDK at r28 or later, move to AGP ≥ 8.5.1, ARCore 1.57 and targetSdk 35. Verify every `.so` for 16 KB alignment (A2, A3). Set up signed GitHub Releases from CI (section 8.3). Port phodina's CI and permission commits and RoellinRacing's `efea274`. Replace Play Store detection with `ArCoreApk.checkAvailability` (T5).
+1. Fix the build and release pipeline: remove `scanner/local.properties` from git, pin the NDK at r28 or later, move to AGP ≥ 8.5.1, ARCore 1.57 and targetSdk 35. Verify every `.so` for 16 KB alignment (A2, A3). Set up signed GitHub Releases from CI (section 7.3). Port phodina's CI and permission commits and RoellinRacing's `efea274`. Replace Play Store detection with `ArCoreApk.checkAvailability` (T5).
 2. Camera-only depth front end: fuse only fresh raw frames, use `AUTOMATIC` depth mode with raw depth, confidence as a weight, the 16-bit or metre APIs, per-image strides, intrinsics back-projection, and the y-interpolation fix. Remove the feature-point gate and the 10 s drop, and use autofocus (R2–R7, R13, T1–T6, T10). Add on-screen guidance to move sideways, since depth from motion needs parallax. Remove the ToF modes and `night_vision` (T7–T9).
 3. Texturing input: take the CPU camera image at the highest CPU resolution with image intrinsics, encoded off-thread (R1). Enable libjpeg-turbo NEON (P5).
 4. Stability: use one persistent worker thread instead of thread-per-frame and cross-thread unlocks (C1, C2). Replace `exit()` with error propagation (C3). Fix image I/O (C4, C5). Make the post-processing service a foreground service (A4). Use app-specific storage plus MediaStore export (A5).
@@ -586,7 +586,7 @@ Feasibility notes: "mid" means a 2023–2025 mid-range phone; "flag" means a cur
 **Medium** (weeks):
 1. An owned voxel-hashed TSDF and marching cubes behind the existing `Tango3DR_*`-shaped adapter, CPU first, with confidence weights. Validate against the old pipeline on recorded datasets, which the app already writes, and against CalculatedCausality's test fixtures.
 2. Move integration to GLES 3.1 compute after switching the EGL context to 3.x.
-3. Densify keyframes with Depth Anything V2-Small via LiteRT (GPU or NPU), scale-aligned to raw depth (section 4.4 recipe). Ship the model in the APK or download it from GitHub Releases (section 8.1). Evaluate Prompt Depth Anything-Small as a drop-in upgrade.
+3. Densify keyframes with Depth Anything V2-Small via LiteRT (GPU or NPU), scale-aligned to raw depth (section 4.4 recipe). Ship the model in the APK or download it from GitHub Releases (section 7.1). Evaluate Prompt Depth Anything-Small as a drop-in upgrade.
 5. GLES 3.1 compute plane-sweep MVS on ARCore-posed keyframes (section 4.4b), fused with the same weights.
 4. Post-scan texture improvement: colour-map optimisation or MVS-Texturing-style view selection with seam levelling. Upgrade PoissonRecon.
 
@@ -641,7 +641,102 @@ Two names suggest more than they contain. `RobertBeckebans/3DGS_3DLiveScanner` a
 
 ---
 
-## 6. Sources
+## 6. Language and tech-stack assessment
+
+### 6.1 What the code is written in
+
+Counted on 2026-12-04 with `git ls-files` and `wc -l` over tracked files. "Own code" excludes `third_party/`, `arcore/include/` and `arengine/include/`.
+
+| Language / kind | Files | Lines | Where |
+|---|---:|---:|---|
+| C++ sources (`.cc`/`.cpp`) | 34 | 11,653 | `common/**`, `scanner/app/src/main/jni/`, `dataset_*` |
+| C/C++ headers | 34 | 1,958 | same |
+| Java | 40 | 8,372 | `scanner/app/src/main/java/**`, `common/{ar,record,utils}/**`, `night_vision/**` |
+| Kotlin | 0 | 0 | — |
+| XML (layouts, resources, manifests) | 45 | 3,897 | `*/res/**`, `AndroidManifest.xml` |
+| GLSL (separate files) | 2 | 29 | `night_vision/app/src/main/assets/shaders/` only |
+| GLSL ES 1.00, inline in C++ strings | — | — | e.g. `common/arcore/camera.cc:31-70`, `common/gl/renderer.cc:3-20`, `common/thread/scene.cc`, `common/editor/effector.cc`; header `#version 100` added at `common/gl/glsl.cc:11` |
+| Gradle (Groovy DSL) | 6 | 164 | `scanner/build.gradle`, `scanner/app/build.gradle`, `night_vision/**` |
+| ndk-build (`Android.mk`/`Application.mk`) | 4 | 123 | `scanner/app/src/main/jni/`, `arcore/`, `arengine/` (plus `third_party/*/Android.mk`) |
+| CMake | 2 | 66 | `dataset_extractor/`, `dataset_viewer/` (desktop tools only) |
+| Vendored third-party C/C++ | — | 306,063 | `third_party/` (mostly glm, OpenCV headers, libjpeg-turbo, libpng, PoissonRecon) |
+
+`cloc` is not installed here, so the line counts include blank and comment lines.
+
+The language standards in use are old: Java source level 8 (`scanner/app/build.gradle:35-38`), C++11 (`scanner/app/src/main/jni/Application.mk:2`), and a GLES 2.0 context (`common/utils/com/lvonasek/gles/EGLHelper.java:51`).
+
+### 6.2 Does each choice fit its job?
+
+| Layer | Current | Fit | Notes |
+|---|---|---|---|
+| UI, lifecycle, permissions, file manager, Sketchfab upload | Java 8, Android Views, XML layouts | **Acceptable, but dated** | Threading is ad hoc: 43 `new Thread(` call sites across the Java sources, and polling loops such as `scanner/app/src/main/java/com/lvonasek/arcore3dscanner/main/Indicators.java:71-74` and `scanner/app/src/main/java/com/lvonasek/arcore3dscanner/ui/Service.java:40-49`, which call `JNI.getEvent` once a second. There is no lifecycle-aware concurrency, which causes the races fixed in the CalculatedCausality fork (section 5). |
+| AR session, depth, fusion, meshing, texturing, editing | C++ through JNI, closed Tango3DR | **Right choice** | ARCore and AR Engine have C APIs (`arcore/include/arcore_c_api.h`, `arengine/include/huawei_arengine_interface.h`). The heavy per-pixel and per-voxel work belongs in native code, and every on-device ML runtime has a C or C++ API. The problem is not the language. It is the dialect (C++11, raw `new`/`delete`, global singletons, `exit()` on errors) and the closed core (A1). |
+| Rendering | OpenGL ES 2.0, client-side vertex arrays, inline GLSL ES 1.00 | **Outdated** | GLES 2 lacks compute shaders, so GPU fusion and MVS are impossible without a context change. No VBOs are used (P1). Shaders live inside C++ string literals, so they get no syntax checking or tooling. |
+| GPU compute (proposed) | none | — | GLES 3.1 compute is the cheapest next step because it shares the EGL context. Vulkan gives more control (async compute, subgroups) at the cost of a renderer rewrite (section 4.6). |
+| Build | Gradle Groovy DSL + ndk-build | **Outdated** | ndk-build still works, but LiteRT, ONNX Runtime and most modern NDK libraries are documented for CMake or Prefab first (**UNVERIFIED** for each library). There is no version catalog, and the NDK is not pinned (A3). |
+| Desktop tools | C++ with CMake | Fine | They share `common/` sources, which is good for host-side testing of the native core. |
+
+### 6.3 How JNI is used
+
+- **Surface.** There are 34 `static native` methods on one class (`scanner/app/src/main/java/com/lvonasek/arcore3dscanner/main/JNI.java:20-119`) and 33 `JNIEXPORT` functions in `scanner/app/src/main/jni/app.cc:886-1067`. All of them forward to one global `static oc::App app` (`scanner/app/src/main/jni/app.cc:12`).
+- **Call granularity.** The design is coarse-grained, which is good. There is one JNI call per rendered frame (`JNI.onGlSurfaceDrawFrame` from `scanner/app/src/main/java/com/lvonasek/arcore3dscanner/main/Main.java:782`). Everything else is user-driven (save, texturize, edit). JNI transition overhead is therefore negligible. No per-pixel or per-vertex data crosses the boundary.
+- **Data and ownership.** All scan data (frames, meshes, datasets) is owned by native code. Java never sees buffers, and results come back as files on disk or as a polled status string (`getEvent`, `scanner/app/src/main/jni/app.cc:1049-1057`).
+  - Strings travel as `byte[]` and are copied by `jbyteArray2string` (`scanner/app/src/main/jni/app.cc:869-880`), which uses the wrong release mode (C8).
+  - The Android `Context` is passed only at session creation (`scanner/app/src/main/jni/app.cc:886-892`).
+- **Weaknesses:**
+  - There is no handle or object model: the native state is a process-wide singleton, reset by `System.exit` (A4, C7).
+  - Locking is implicit (C1).
+  - Errors kill the process instead of crossing back to Java (C3).
+  - Status uses string polling instead of callbacks.
+- **Better boundary for the roadmap:**
+  - Have a `nativeCreate()` that returns a `long` handle, and pass it to every call.
+  - Hold an explicit `close()` on the Java side.
+  - Return error codes or throw Java exceptions with `ThrowNew`.
+  - Deliver progress through one callback interface (a cached `jmethodID`, called from native threads attached once).
+  - Pass bulk data, if ever needed, through direct `ByteBuffer`s or `AHardwareBuffer`, never `byte[]`.
+  - Keep ML inference on the native side: LiteRT, ONNX Runtime and ExecuTorch all have C or C++ APIs. Camera frames and depth already live there, so data does not have to cross JNI twice.
+
+### 6.4 Alternatives considered
+
+| Option | Pros | Cons | Migration cost | Verdict |
+|---|---|---|---|---|
+| **Java → Kotlin** (incremental) | 100% interop with existing Java. Coroutines and `lifecycleScope` replace the 43 raw threads and polling loops, with structured cancellation. Null-safety. Kotlin is the language Google recommends for Android (**UNVERIFIED** link). | Build gets the Kotlin plugin. Team must know Kotlin. | Low per file. Convert file by file, starting with `Service.java`, `Indicators.java`, `Editor.java` and `FileManager.java`. | **Do it, gradually.** Write new code in Kotlin and convert the concurrency-heavy classes first. |
+| **Jetpack Compose UI** | Modern UI, less XML | The camera/GL view needs interop wrappers (`AndroidView`). It is a full UI rewrite of about 3.9k lines of XML plus the activity code, with no effect on scan quality. | High | **Not worth it now.** Revisit only if the UI is redesigned anyway. |
+| **C++11 → C++17/20** | RAII (`unique_ptr`), `std::optional`, `std::span`, `std::jthread`/`stop_token`, `std::scoped_lock`, structured bindings. Fixes most C-series bugs by construction. NDK r28 supports C++20 (**UNVERIFIED** exact level). | None of substance | Low. Flip `-std=` and modernise while touching code. Add `-Wall -Werror`, clang-tidy and HWASan/ASan builds. | **Do it now.** |
+| **Rust via JNI for the native core** | Memory and thread safety, which would remove whole bug classes (C1–C9). Good crates exist (`jni`, `ndk`); Brush (section 4.7) is Rust on Android. | ARCore and AR Engine are C APIs, so bindings must be written and maintained. OpenCV, libpng, turbojpeg and LiteRT would need FFI. The existing 13.6k lines of C++ would be rewritten, and the toolchain gets more complex. | High | **Not worth it** for the existing core. Consider Rust only for a *new*, isolated component (for example a splat trainer built on Brush), behind its own JNI or C ABI. |
+| **OpenGL ES 2 → 3.1/3.2** | Compute shaders for TSDF integration and plane-sweep MVS, VBOs/VAOs, instancing. Same EGL context as ARCore's camera texture. Every Vulkan-capable Android device supports GLES 3.1+ ([AOSP](https://source.android.com/docs/core/graphics/implement-vulkan)). | Shaders must move to `#version 310 es`. | Medium | **Do it** (prerequisite for sections 4.4b and 4.6). |
+| **Vulkan compute (and renderer)** | Explicit control, async compute, better on modern drivers. ARCore has a full Vulkan C sample since 1.51 ([releases](https://github.com/google-ar/arcore-android-sdk/releases)). | Verbose. Renderer rewrite. Driver quality varies on older phones. | High | **Later, optional.** Only if GLES compute becomes the bottleneck. |
+| **ndk-build → CMake; Groovy → Kotlin DSL with version catalog** | Matches current NDK and AGP documentation. Easier to consume LiteRT/ONNX prebuilts and `find_package`. | Rewriting about 15 `Android.mk` files, including `third_party` | Low–Medium | **Do it** during the build modernisation (A3). |
+| **GLSL in separate files** (assets or `#embed`-style generated headers) | Syntax checking with glslang, editor support, reuse between GLES and Vulkan (via SPIR-V cross-compilation) | A small build step | Low | **Do it** when moving to GLES 3.1. |
+
+**How each option fits the ML runtimes:**
+- LiteRT (`CompiledModel` C++ API with GPU and NPU accelerators, [docs](https://developers.google.com/edge/litert/next/npu)), ONNX Runtime (C/C++ API, [QNN EP](https://onnxruntime.ai/docs/execution-providers/QNN-ExecutionProvider.html)) and ExecuTorch ([repo](https://github.com/pytorch/executorch)) can all be called from the existing C++ core with no extra JNI hops. They also all ship Kotlin or Java APIs, but those would force camera frames to cross JNI.
+- NNAPI is deprecated ([migration guide](https://developer.android.com/ndk/guides/neuralnetworks/migration-guide)), so avoid new NNAPI code paths.
+- Rust can call LiteRT through its C API, but there are no maintained official bindings (**UNVERIFIED**).
+
+### 6.5 Verdict
+
+- **Keep:**
+  - C++ for everything per-pixel, per-voxel and per-vertex, and for ML inference.
+  - Java interop with Kotlin.
+  - The coarse-grained JNI design.
+  - The desktop CMake tools, as a host test harness.
+- **Migrate, in order:**
+  1. The build: CMake, Kotlin DSL, version catalog, pinned NDK r28+, and C++17 now (C++20 where the NDK allows).
+  2. C++ hygiene: RAII, a persistent worker with a queue, error codes instead of `exit()`, and sanitiser CI.
+  3. The JNI boundary: a handle-based API with callbacks instead of polling.
+  4. GLES 2 → GLES 3.1, with shaders in files. This unlocks GPU fusion and MVS.
+  5. Java → Kotlin incrementally, starting with services and threading code.
+  6. Only then, and only if needed, Vulkan.
+- **Not worth it:**
+  - Rewriting the native core in Rust.
+  - A Compose rewrite of the UI.
+  - Moving inference to the Java/Kotlin layer.
+  - Adding a second ML runtime before one works well. Pick LiteRT first: it has a Google-maintained GPU/NPU path.
+
+---
+
+## 8. Sources
 
 ### Primary sources: SDKs, platform and policy
 - ARCore SDK releases: https://github.com/google-ar/arcore-android-sdk/releases (1.57.0, 1.56.0, 1.37.0 tags linked above)
