@@ -7,6 +7,24 @@ def arcore_libpath = "../../arcore"
 def appVersionCode = (project.findProperty('versionCode') ?: '220022') as int
 def appVersionName = (project.findProperty('versionName') ?: '2022-build_0022') as String
 
+// Release signing. The key is never stored in the repo. Set either environment
+// variables (CI) or Gradle properties (e.g. in ~/.gradle/gradle.properties):
+//   SCANNER_KEYSTORE_FILE      / scanner.keystore.file      path to the .jks/.keystore
+//   SCANNER_KEYSTORE_PASSWORD  / scanner.keystore.password
+//   SCANNER_KEY_ALIAS          / scanner.key.alias
+//   SCANNER_KEY_PASSWORD       / scanner.key.password
+// Without them the release APK is signed with the local debug key (testing only).
+// -PrequireReleaseKey=true (used by the tagged CI release job) makes that an error.
+def signingValue = { String env, String prop ->
+    def v = System.getenv(env) ?: project.findProperty(prop)
+    return v ? v.toString() : null
+}
+def releaseKeystore = signingValue('SCANNER_KEYSTORE_FILE', 'scanner.keystore.file')
+def requireReleaseKey = (project.findProperty('requireReleaseKey') ?: 'false').toString().toBoolean()
+if (requireReleaseKey && !releaseKeystore) {
+    throw new GradleException("requireReleaseKey=true but SCANNER_KEYSTORE_FILE / scanner.keystore.file is not set")
+}
+
 // Fixed copy of the closed Tango3DR library, see fixTango3drSymtab below.
 def tango3drLinkDir = layout.buildDirectory.dir('tango3dr')
 
@@ -46,8 +64,24 @@ android {
             path = 'src/main/jni/Android.mk'
         }
     }
+    signingConfigs {
+        release {
+            if (releaseKeystore) {
+                storeFile = file(releaseKeystore)
+                storePassword = signingValue('SCANNER_KEYSTORE_PASSWORD', 'scanner.keystore.password')
+                keyAlias = signingValue('SCANNER_KEY_ALIAS', 'scanner.key.alias')
+                keyPassword = signingValue('SCANNER_KEY_PASSWORD', 'scanner.key.password')
+            }
+        }
+    }
     buildTypes {
         release {
+            if (releaseKeystore) {
+                signingConfig = signingConfigs.release
+            } else {
+                logger.warn("Release signing key not configured: signing the release APK with the debug key.")
+                signingConfig = signingConfigs.debug
+            }
             minifyEnabled = true
             shrinkResources = true
             proguardFiles getDefaultProguardFile('proguard-android-optimize.txt'), '../proguard-rules.pro'
