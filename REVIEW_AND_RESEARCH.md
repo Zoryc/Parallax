@@ -4,6 +4,14 @@ Repository reviewed: [lvonasek/3DLiveScanner](https://github.com/lvonasek/3DLive
 
 This is an analysis only. No source file was changed. Every `path:line` reference points at the file as it is at `ea057de`. Every external claim has a link. Claims I could not confirm from a primary source are marked **UNVERIFIED**.
 
+**Target constraints** (these were added after the first draft and apply throughout the report):
+
+1. **Camera-only phones.** The phones have **no LiDAR and no ToF depth sensor**, only an RGB camera and an IMU. ToF and Camera2 `DEPTH16` paths are out of scope. Code that assumes or favours ToF is flagged in section 3.6.
+2. **On-phone processing only.** Nothing runs on a PC or in the cloud.
+3. **Distribution through GitHub only.** The app ships as sideloaded APKs from GitHub, not through the Play Store. Play-only services and Play's target-SDK policy don't apply. The consequences are in section 8.
+
+Section 7 assesses the languages and tech stack.
+
 How the evidence was gathered:
 
 - I read the native pipeline files in full: `scanner/app/src/main/jni/app.cc`, `common/thread/reconstr.cc`, `common/tango/scan.cc`, `common/tango/retango.cc`, `common/tango/texturize.cc`, `common/arcore/arcore.cc`, `arengine.cc`, `service.cc`, `camera.cc`, `common/data/dataset.cc`, `image.cc` and `gl/renderer.cc`. I read the build files and the manifest, and searched the Java side for specific questions.
@@ -22,20 +30,33 @@ How the evidence was gathered:
 **Top 5 findings** (details and fixes in section 3):
 
 1. **Closed, frozen reconstruction core** (Tango3DR). There is no way to improve the TSDF, meshing or texturing, or add loop closure, without replacing it. Fork [CalculatedCausality/3DLiveScanner](https://github.com/CalculatedCausality/3DLiveScanner) attempted an open replacement. Its own notes say it is "not accepted for live scan quality" yet.
-2. **Toolchain and SDKs are out of date for 2026.** The app uses ARCore SDK 1.31.0 (`scanner/app/build.gradle:51-52`); the latest is [1.57.0, released 2026-10-16](https://github.com/google-ar/arcore-android-sdk/releases/tag/1.57.0). It targets SDK 33 (`scanner/app/build.gradle:12`). The bundled `arcore/jni/arm64-v8a/libarcore_sdk_c.so` and `libarcore_sdk_jni.so` have **4 KB `PT_LOAD` alignment** (`p_align=4096`, verified). That is incompatible with [Android's 16 KB page-size requirement](https://developer.android.com/guide/practices/page-sizes). The Tango and AR Engine `.so` files are 64 KB-aligned, which is acceptable.
+2. **Toolchain and SDKs are out of date for 2026.** The app uses ARCore SDK 1.31.0 (`scanner/app/build.gradle:51-52`); the latest is [1.57.0, released 2026-10-16](https://github.com/google-ar/arcore-android-sdk/releases/tag/1.57.0). It targets SDK 33 (`scanner/app/build.gradle:12`). The bundled `arcore/jni/arm64-v8a/libarcore_sdk_c.so` and `libarcore_sdk_jni.so` have **4 KB `PT_LOAD` alignment** (`p_align=4096`, verified). That breaks on devices that use [16 KB memory pages](https://developer.android.com/guide/practices/page-sizes). This is a runtime problem, not only a Play Store policy, so it still matters for GitHub-only distribution. The Tango and AR Engine `.so` files are 64 KB-aligned, which is acceptable.
 3. **Texture quality is capped by how colour frames are captured.** Each frame's colour image is the camera texture re-rendered into an off-screen buffer at 360×640 by default, or 1080×1920 in "full HD" mode (`common/arcore/service.cc:55-61`, `common/arcore/service.cc:124-140`). It is read back synchronously with `glReadPixels` (`common/gl/renderer.cc:107-115`) and saved as JPEG at quality 85 (`common/data/image.cc:5`, `common/tango/texturize.cc:23`). This is a display-cropped, screen-resolution image, not the camera image.
-4. **Depth frames are fused even when they are stale reprojections.** For non-ToF devices the depth image is re-integrated every frame (`common/arcore/arcore.cc:645`). ARCore's own header says raw depth updates about 10 times per second, and that the frames in between are reprojections of old data (`arcore/include/arcore_c_api.h:4046-4057`). This wastes CPU and over-weights stale data.
+4. **The camera-only depth path is the weakest-engineered one.** That is a problem because the target phones only have that path.
+   - Stale depth reprojections are fused: on non-ToF devices the depth image is re-integrated every frame, and the timestamp check runs only for ToF (`common/arcore/arcore.cc:645`).
+   - Depth is dropped when there are no feature points (`common/arcore/arcore.cc:590`).
+   - Vertical hole filling never runs (`common/arcore/arcore.cc:708`).
+   - The heuristic densifier is enabled only for Huawei SfM, never for Google SfM (`scanner/app/src/main/java/com/lvonasek/arcore3dscanner/main/Main.java:157`). ARCore's own header says raw depth updates about 10 times per second, and that the frames in between are reprojections of old data (`arcore/include/arcore_c_api.h:4046-4057`). This wastes CPU and over-weights stale data.
 5. **Thread and lifetime bugs in the reconstruction loop.**
    - A `std::mutex` is locked on the GL thread (`scanner/app/src/main/jni/app.cc:142`) and unlocked on worker threads (`common/thread/reconstr.cc:18,146,169,203`). That is undefined behaviour.
    - A new pthread is created for every frame (`common/thread/reconstr.cc:430-443`).
    - The pose-correction thread detaches the wrong thread id (`common/thread/reconstr.cc:33-34,131-132`), so it leaks one thread per pose-corrected frame.
    - Any error from the Tango library calls `exit(EXIT_SUCCESS)` (for example `common/tango/scan.cc:41`, `common/thread/reconstr.cc:366`), which silently kills the app.
 
-**Top 3 recommended on-device approaches** (section 4):
+**Top 3 recommended on-device approaches for camera-only phones** (section 4):
 
-1. **Fix the capture front end first** (quick wins). Use full-resolution CPU camera images, pose and intrinsics from ARCore, 16-bit or metric raw depth with confidence, fuse only fresh depth frames, and upgrade to a current ARCore SDK. This needs no new ML and no new dependencies.
-2. **Replace Tango3DR with an open, voxel-hashed TSDF and marching-cubes core** (medium to large). It should be confidence-weighted, keep colour per voxel, and use the GPU for integration. GLES 3.1 compute is the pragmatic first step; Vulkan compute comes later. Add a final colour-map or texture-atlas step. This removes the quality ceiling and fixes 16 KB compatibility for good.
-3. **Densify and complete depth on the phone with a small learned model** (medium). Run Depth Anything V2-Small (Apache-2.0) through LiteRT or ONNX Runtime with GPU or NPU acceleration, scaled to metric with ARCore raw depth. Alternatively use a depth-completion model prompted by the sparse depth. This fills the holes and thin structures that ARCore depth from motion misses. Treat on-device Gaussian splatting as an optional viewer or export path, not a capture path, on current Android hardware (see section 4 for feasibility).
+1. **Fix the capture front end first** (quick wins). Use full-resolution CPU camera images and intrinsics from ARCore. Use 16-bit or metric *raw* depth from motion with a confidence filter, fuse only fresh depth frames, and upgrade to a current ARCore SDK. This needs no new ML and no new dependencies, and it is where camera-only quality is lost today.
+2. **Combine ARCore depth from motion with a small learned depth model** (medium).
+   - Run Depth Anything V2-Small (Apache-2.0) through LiteRT with GPU or NPU acceleration on keyframes.
+   - Fit its scale and shift to the confident ARCore raw-depth pixels.
+   - Use it only where raw depth is missing or low-confidence: white walls, thin objects, and areas the camera has barely moved past.
+   - Later, add multi-view stereo over ARCore-posed keyframes on the GPU (section 4.4b). It gives metric depth without a learned prior.
+3. **Replace Tango3DR with an open, voxel-hashed TSDF and marching-cubes core** (medium to large).
+   - Weight samples by confidence and distance, so it tolerates the noisier camera-only depth.
+   - Keep colour per voxel and run integration with GLES 3.1 compute.
+   - Add a final colour-map or texture-atlas step.
+
+   This removes the quality ceiling and fixes 16 KB compatibility for good. On-device Gaussian splatting stays an optional "photoreal" export for flagship phones (section 4.7).
 
 **Most interesting forks** (section 5):
 
@@ -117,12 +138,14 @@ Severity scale: **Critical** limits scan quality or app viability. **High** is a
   - `scanner/app/build.gradle:53` pins Huawei `arenginesdk:3.5.0.1`.
   - The bundled `arcore/jni/arm64-v8a/libarcore_sdk_c.so` and `libarcore_sdk_jni.so` have `PT_LOAD p_align = 4096`. The Tango and AR Engine `.so` files are `65536`. I checked this by parsing the ELF program headers.
 - *Impact:*
-  - Google Play requires new apps and updates to target a recent API level. Per [Play Console Help](https://support.google.com/googleplay/android-developer/answer/11926878?hl=en), new apps and updates have had to target Android 16 (API 36) since 31 Aug 2026; this date comes from search-result summaries and I did not read the page in full.
-  - Apps targeting Android 15+ must support [16 KB page sizes](https://developer.android.com/guide/practices/page-sizes). That needs AGP ≥ 8.5.1, NDK r28+ or linker flags, and 16 KB-aligned third-party `.so` files. The [May 2025 announcement](https://android-developers.googleblog.com/2025/05/prepare-play-apps-for-devices-with-16kb-page-size.html) set 1 Nov 2025 for apps targeting Android 15+.
-  - A 4 KB-aligned `libarcore_sdk_c.so` will not load on 16 KB devices. RoellinRacing's `useLegacyPackaging` workaround only fixes zip alignment; it does not fix ELF segment alignment (see their `scanner/app/build.gradle`, quoted in section 5).
+  - **GitHub-only distribution:** the Play Store target-API policy ([Play Console Help](https://support.google.com/googleplay/android-developer/answer/11926878?hl=en)) does **not** apply. Two platform rules still do:
+    - Android 15 refuses to install apps that target an API level below 24 ([Android 15 behaviour changes](https://developer.android.com/about/versions/15/behavior-changes-all)). targetSdk 33 is fine for now.
+    - Devices with [16 KB memory pages](https://developer.android.com/guide/practices/page-sizes) cannot load native libraries whose segments are aligned to 4 KB, whatever the store. Android 16 added a compatibility mode for some 4 KB apps, but Google recommends migrating.
+  - So a 4 KB-aligned `libarcore_sdk_c.so` is a runtime risk on 16 KB-page devices. RoellinRacing's `useLegacyPackaging` workaround only fixes zip alignment; it does not fix ELF segment alignment (see their `scanner/app/build.gradle`, quoted in section 5).
 - *Fix:*
   - Move to the latest ARCore and re-check alignment with the same ELF check. I did not verify which ARCore version first ships 16 KB-aligned libraries. CalculatedCausality reports a passing `zipalign -c -P 16` check with ARCore 1.56.0 and NDK r28c (section 5).
-  - Pin `ndkVersion` to r28 or later, move to AGP ≥ 8.5.1, and set targetSdk to 36.
+  - Pin `ndkVersion` to r28 or later and move to AGP ≥ 8.5.1, which gives 16 KB alignment by default.
+  - For targetSdk, see section 8.5. In short, use 35: it is current enough for behaviour and permissions and has no store constraint.
 
 **A3. High: obsolete build stack and committed machine-local files.**
 - *Where:*
@@ -154,8 +177,8 @@ Severity scale: **Critical** limits scan quality or app viability. **High** is a
 
 **A6. Medium: the manifest contradicts the Huawei and optional-ARCore support.**
 - *Where:* `uses-feature android.hardware.camera.ar required="true"` (`scanner/app/src/main/AndroidManifest.xml:14`), while `com.google.ar.core` is declared `optional` (`scanner/app/src/main/AndroidManifest.xml:128`) and AR Engine is supported.
-- *Impact:* Play filtering hides the app on AR Engine-only devices.
-- *Fix:* Set `required="false"` and gate at runtime (`common/ar/com/lvonasek/utils/Compatibility.java` already does this).
+- *Impact:* With GitHub-only distribution there is no Play filtering, so this tag only misleads. The real gating has to happen at runtime (section 8.2).
+- *Fix:* Set `required="false"` and gate at runtime with `ArCoreApk.checkAvailability`.
 
 **A7. Low: unused or abandoned dependencies inflate the repo and APK.**
 - *Where:*
@@ -349,11 +372,53 @@ Severity scale: **Critical** limits scan quality or app viability. **High** is a
 
   (Versions read from each fork's `scanner/build.gradle`, `scanner/app/build.gradle` and wrapper properties through the GitHub API on 2026-12-04.)
 
+### 3.6 Code that assumes or favours ToF hardware (target phones have none)
+
+On a camera-only phone the app runs `GOOGLE_SFM` mode (mode 0, `scanner/app/src/main/java/com/lvonasek/arcore3dscanner/main/Main.java:107-130`). The code consistently treats ToF as the "good" path and the camera-only path as the fallback:
+
+| # | Where | What it does | Effect on camera-only phones | Fix |
+|---|---|---|---|---|
+| T1 | `common/arcore/arcore.cc:645` | Skips unchanged depth timestamps **only** when `has_depth_sensor` | Depth from motion, which updates at about 10 Hz, is re-fused every frame (R2) | Gate on timestamp for all modes |
+| T2 | `common/arcore/arcore.cc:636` | `minConfidence = has_depth_sensor ? 32 : 128` | 128 is Google's suggested threshold, so this is correct. But hard thresholds discard most pixels on weak texture. | Use confidence as a fusion **weight** rather than only a cut-off |
+| T3 | `scanner/app/src/main/java/com/lvonasek/arcore3dscanner/main/Main.java:157` | `holes = mode == 3` | The `Retango` densifier and hole filler run only for Huawei SfM, never for Google SfM. (Given bug R9, that is partly a blessing.) | Replace with learned or MVS densification (sections 4.4 and 4.4b) |
+| T4 | `scanner/app/src/main/java/com/lvonasek/arcore3dscanner/main/Main.java:126-129` | If ARCore Depth isn't supported, `mRes *= 1.5f` and `useDepth` is false, so only sparse SLAM feature points are fused (`common/arcore/arcore.cc:41-42,569-585`) | Phones without Depth API support produce very sparse, holey meshes | Add a learned-depth path (section 4.4) for phones without ARCore Depth |
+| T5 | `common/ar/com/lvonasek/utils/Compatibility.java:109-121`, `common/ar/com/lvonasek/utils/Compatibility.java:123-139`, `common/ar/com/lvonasek/utils/Compatibility.java:177-179` | `isGoogleDepthSupported` returns false if the Play Store app is absent. `shouldUseHuawei` returns true when the Play Store is absent. | On a sideloaded install on a phone without the Play Store but with ARCore installed, depth is disabled and AR Engine is chosen even on non-Huawei phones | Detect with `ArCoreApk.checkAvailability`, not with Play Store presence (section 8.2) |
+| T6 | `common/arcore/arcore.cc:30-33`, `common/arcore/arcore.cc:41` | ToF uses `RAW_DEPTH_ONLY`. Camera-only uses the undocumented `AR_DEPTH_MODE_ALWAYS_ENABLED` (`arcore/include/arcore_c_api.h:1242`), and support is checked only for that mode | Relies on an undocumented enum | Use `AR_DEPTH_MODE_AUTOMATIC` (which also provides raw depth) and check its support |
+| T7 | `common/arcore/arcore.cc:651`, `common/arcore/arengine.cc:526` | ToF-only centre crop; DEPTH16 13-bit decoding | Dead code on target phones | Keep for legacy devices or remove (ToF is out of scope) |
+| T8 | `scanner/app/src/main/java/com/lvonasek/arcore3dscanner/main/Main.java:116-117`, `common/arcore/service.h:14-21` | `GOOGLE_TOF` and `HUAWEI_TOF` modes and their settings toggle | UI complexity for hardware the target phones don't have | Hide behind capability detection or remove |
+| T9 | `night_vision/` module | ToF viewer app | Irrelevant for the target | Remove from the build (CalculatedCausality removed it in [`7a82655`](https://github.com/CalculatedCausality/3DLiveScanner/commit/7a82655)) |
+| T10 | `common/arcore/arcore.cc:23` | `AR_FOCUS_MODE_FIXED` | Camera-only texturing needs sharp frames, and close-range object scans blur at fixed focus. The research notes say ARCore recommends autofocus for capture (**UNVERIFIED** wording). AR Engine already uses autofocus (`common/arcore/arengine.cc:32`). | Use autofocus, and read the image intrinsics for each frame (R1) |
+
 ---
 
 ## 4. On-device API recommendations (no PC, no cloud)
 
 This section draws on research notes I commissioned and then spot-checked: model licences, Brush's Android claim, the RTAB-Map camera back ends, Depth Lab's maintenance status, and the SPZ, meshoptimizer, PoissonRecon and MVS-Texturing licences were re-read through the GitHub API. Latency numbers are quoted from the linked pages and were not measured by me. Anything marked **UNVERIFIED** has no primary source I could read.
+
+### 4.0 What depth a camera-only phone actually gets
+
+With no LiDAR or ToF, every depth source is computed from images:
+
+- **ARCore depth from motion.** Google's documentation describes it as follows:
+  - **Motion is required.** Valid depth appears only after the user moves the phone; "experiences that encourage the user to move their device more will get better and better results".
+  - **Range.** Most accurate at about **0.5–5 m**. Estimates are reported out to 65 m.
+  - **Texture is required.** Low-texture surfaces such as white walls get imprecise depth. Raw-depth confidence there is often zero.
+  - **Raw vs full depth.** Raw depth is more accurate but sparse. Full depth is dense but smoothed and interpolated.
+  - Sources: [Depth overview](https://developers.google.com/ar/develop/depth), [Raw Depth guide](https://developers.google.com/ar/develop/java/depth/raw-depth); both came from search results and were consistent with the research notes.
+  - **Resolution and rate.** Raw depth is about 160×120 with about 10 new frames per second ([ArFrame reference](https://developers.google.com/ar/reference/c/group/ar-frame)).
+- **Where it breaks down:**
+  - blank walls, glossy or transparent surfaces, and dark rooms;
+  - thin structures, which are lost at 160×120;
+  - the first seconds of a scan, before parallax builds up;
+  - pure rotation without translation;
+  - moving objects;
+  - beyond about 5 m.
+- **Consequence for the design.**
+  1. Use ARCore raw depth as the *metric anchor*.
+  2. Fill the gaps with learned monocular depth scaled to it (section 4.4).
+  3. Optionally add GPU multi-view stereo on full-resolution keyframes (section 4.4b).
+  4. Fuse all of them with confidence weights, so noisy depth averages out instead of creating "floating islands".
+  5. Guide the user to move sideways rather than rotate in place. ARCore's motion requirement makes UX part of quality.
 
 ### 4.1 ARCore Depth API: get the most out of what is already there
 
@@ -375,18 +440,20 @@ This section draws on research notes I commissioned and then spot-checked: model
   - weight by confidence. Tango3DR has no per-point weight input, but the 4th component of each point is passed through (`common/tango/retango.cc:199`); whether Tango3DR uses it is **UNVERIFIED**.
   - Also take the CPU camera image for texturing (R1).
 
-### 4.2 Camera2 `DEPTH16` / ToF
+### 4.2 Camera2 `DEPTH16` / ToF: out of scope for the target phones
+
+The target phones have no ToF, so this path is **not recommended**. The facts are kept here only to justify removing it.
 
 - **Format:** [`ImageFormat.DEPTH16`](https://developer.android.com/reference/android/graphics/ImageFormat#DEPTH16) is 13 bits of range in millimetres plus 3 bits of confidence. [`DEPTH_POINT_CLOUD`](https://developer.android.com/reference/android/graphics/ImageFormat#DEPTH_POINT_CLOUD) gives x, y, z and confidence in metres. The capability flag is [`REQUEST_AVAILABLE_CAPABILITIES_DEPTH_OUTPUT`](https://developer.android.com/reference/android/hardware/camera2/CameraMetadata#REQUEST_AVAILABLE_CAPABILITIES_DEPTH_OUTPUT), which the app already queries (`common/ar/com/lvonasek/utils/Compatibility.java:21-44`).
 - **Hardware reality:**
   - Samsung dropped rear ToF after the S20 generation (forum post, found by search only; the page later returned 404).
   - Sony dropped it with the Xperia 1 V ([GSMArena review](https://m.gsmarena.com/sony_xperia_1_v-review-2567p6.php), search result).
   - No authoritative 2024–2026 list of ToF phones was found (**UNVERIFIED**).
-- **Verdict:** keep the existing paths for legacy devices. Do not invest in a new Camera2 ToF path.
+- **Verdict:** do not build a Camera2 ToF path. Hide or remove the existing ToF modes (section 3.6, T7–T9).
 
 ### 4.3 Huawei AR Engine
 
-Huawei's Maven metadata lists only `arenginesdk` **4.0.0.5**, last updated 2022-12-19 ([maven-metadata.xml](https://developer.huawei.com/repo/com/huawei/hms/arenginesdk/maven-metadata.xml)). The project pins 3.5.0.1 (`scanner/app/build.gradle:53`). New Huawei phones run HarmonyOS NEXT, where AR Engine is an ArkTS/C kit, so supporting them needs a separate port (**UNVERIFIED** detail). **Verdict:** freeze the AR Engine path in maintenance mode. Fix the confidence-filtering bug (R10) and leave it otherwise.
+Huawei's Maven metadata lists only `arenginesdk` **4.0.0.5**, last updated 2022-12-19 ([maven-metadata.xml](https://developer.huawei.com/repo/com/huawei/hms/arenginesdk/maven-metadata.xml)). The project pins 3.5.0.1 (`scanner/app/build.gradle:53`). New Huawei phones run HarmonyOS NEXT, where AR Engine is an ArkTS/C kit, so supporting them needs a separate port (**UNVERIFIED** detail). **Verdict:** freeze the AR Engine path in maintenance mode. Its value for this target is pose tracking on older Huawei phones that have no Google services (`HUAWEI_SFM` mode), not ToF. Fix the confidence bug (R10) and leave it otherwise. Section 8.2 covers how a GitHub build ships it.
 
 ### 4.4 On-device learned depth (monocular, metric, completion)
 
@@ -413,6 +480,31 @@ Huawei's Maven metadata lists only `arenginesdk` **4.0.0.5**, last updated 2022-
 - Fill only pixels where raw confidence is below the threshold, replacing the heuristic hole-filling in `common/arcore/arcore.cc:663-731` and `common/tango/retango.cc`.
 - Pass the result into the existing point list at `common/arcore/arcore.cc:743-747`.
 - **Effort:** M. **Gain:** medium to high on textureless and thin surfaces, though learned depth can hallucinate, so keep it confidence-weighted and lower-weighted than measured depth.
+
+**Combining learned depth with ARCore depth.** This is the core of the camera-only pipeline. For each keyframe:
+
+1. Take a raw-depth frame D and its confidence C, both new according to the timestamp check (R2).
+2. Run the model on the matching CPU camera image to get relative depth R, upsampled from or downsampled to D's grid.
+3. Fit `D ≈ a·R + b` by robust least squares (RANSAC or Huber) on pixels with `C ≥ 128`. Monocular models that output inverse depth must be fitted in inverse-depth space.
+4. Reject the frame if fewer than N confident pixels exist, or if the fit residual is high.
+5. Output D wherever C is high, and the fitted `a·R + b` elsewhere, with a lower fusion weight. Never output fitted depth beyond about 5 m or in regions with no confident pixels nearby.
+
+This keeps metric scale from ARCore and uses the model only to fill structure. It is a standard scale-alignment technique; I found no Android-specific reference implementation (**UNVERIFIED** as a published recipe).
+
+### 4.4b Multi-view stereo (MVS) from ARCore poses on the phone
+
+ARCore gives a metric 6-DoF pose for every frame. The app already stores one per frame in `.mat` files (`common/data/dataset.cc:84-91`). That allows classic plane-sweep or PatchMatch stereo between full-resolution keyframes, with no learned prior. MVS gives sharper, higher-resolution metric depth than 160×120 depth from motion on textured surfaces, but it still fails on blank walls (learned depth covers those).
+
+- **Feasibility on phones has been shown before:**
+  - [Kolev et al., "Turning Mobile Phones into 3D Scanners", CVPR 2014](https://openaccess.thecvf.com/content_cvpr_2014/html/Kolev_Turning_Mobile_Phones_2014_CVPR_paper.html) fuses confidence-weighted stereo depth into a model live on a phone.
+  - MobileFusion (Ondruska et al., ISMAR 2015, [PDF](https://ori.ox.ac.uk/media/5802/2015ismar_ondruska.pdf), search result) does real-time volumetric fusion from a phone camera.
+  - 2026 GPUs are far faster than the hardware those papers used.
+- **Reusable code and licences** (checked through the GitHub API on 2026-12-04):
+  - [COLMAP](https://github.com/colmap/colmap) is new-BSD (LICENSE re-read), but its PatchMatch stereo is CUDA (`src/colmap/mvs/patch_match_cuda.cu`), so it can't run on phone GPUs.
+  - [OpenMVS](https://github.com/cdcseacave/openMVS) is **AGPL-3.0**. Including it would force the whole app under AGPL (section 8.4).
+  - Niantic's learned MVS models [SimpleRecon](https://github.com/nianticlabs/simplerecon) and [MVSAnywhere](https://github.com/nianticlabs/mvsanywhere) are **"All rights reserved" / non-commercial only** (LICENSE re-read). Avoid them.
+- **Recommendation:** write a small GLES 3.1 compute plane-sweep with ZNCC cost over 3–5 neighbouring keyframes, at a quarter of full resolution. Its depth goes into the same confidence-weighted fusion.
+- **Effort:** M–L. **Gain:** medium to high on textured objects. It shares infrastructure (GLES compute, CPU camera frames) with sections 4.5 and 4.6.
 
 ### 4.5 Fusion, meshing, loop closure, texturing (replacing Tango3DR)
 
@@ -458,18 +550,19 @@ Huawei's Maven metadata lists only `arenginesdk` **4.0.0.5**, last updated 2022-
 
 ### 4.8 Comparison table
 
-Feasibility notes: "mid" means a 2023–2025 mid-range phone with ARCore Depth; "flag" means a current Snapdragon 8-class phone.
+Feasibility notes: "mid" means a 2023–2025 mid-range phone; "flag" means a current Snapdragon 8-class phone. **All rows assume a camera-only phone (no LiDAR, no ToF).** Licences are judged for public redistribution on GitHub alongside this Apache-2.0 app (section 8.4).
 
 | Approach | Mid-range | Flagship | Effort | Licence | Expected quality gain | Primary link |
 |---|---|---|---|---|---|---|
 | Fuse only fresh raw depth, filter by confidence, 16-bit or metre API, intrinsics back-projection (R2–R6) | Yes | Yes | S | ARCore SDK terms | Medium: less smearing, correct geometry at frame edges, about 3× less CPU | [ArFrame](https://developers.google.com/ar/reference/c/group/ar-frame) |
 | Full-resolution CPU camera image + image intrinsics for texturing (R1) | Yes | Yes | S–M | ARCore | **High** texture sharpness | [camera configs](https://developers.google.com/ar/develop/c/camera-configs) |
-| ARCore upgrade 1.31 → 1.57, 16 KB alignment, targetSdk 36 (A2) | Yes | Yes | S–M | ARCore | Enables the app to ship; Flash Mode for dark rooms | [releases](https://github.com/google-ar/arcore-android-sdk/releases) |
+| ARCore upgrade 1.31 → 1.57, 16 KB alignment, targetSdk 35 (A2) | Yes | Yes | S–M | ARCore (proprietary SDK, free to redistribute in apps; terms **UNVERIFIED**) | Runs on 16 KB-page phones; Flash Mode for dark rooms | [releases](https://github.com/google-ar/arcore-android-sdk/releases) |
 | ARCore Recording & Playback for on-phone re-processing | Yes (real-time playback) | Yes | M | ARCore | Medium: lets heavy models and settings run after capture | [guide](https://developers.google.com/ar/develop/c/recording-and-playback/developer-guide) |
-| Depth Anything V2-Small densification via LiteRT GPU/NPU | Yes at keyframe rate (34–46 ms on SD 7 Gen 4 NPU; slower on other SoCs, **UNVERIFIED**) | Yes (14–31 ms) | M | Apache-2.0 | Medium–High on textureless and thin surfaces | [AI Hub card](https://huggingface.co/qualcomm/Depth-Anything-V2) |
+| Depth Anything V2-Small + scale fit to ARCore raw depth (section 4.4), via LiteRT GPU/NPU; also the only depth source on phones **without** ARCore Depth support (T4) | Yes at keyframe rate (34–46 ms on SD 7 Gen 4 NPU; slower on other SoCs, **UNVERIFIED**) | Yes (14–31 ms) | M | Apache-2.0 | Medium–High on textureless and thin surfaces | [AI Hub card](https://huggingface.co/qualcomm/Depth-Anything-V2) |
 | Prompt Depth Anything Small (sparse → dense metric) | Unknown | Plausible (**UNVERIFIED**) | M–L | Apache-2.0 (Small) | Potentially High; domain gap with ARCore depth | [repo](https://github.com/DepthAnything/PromptDA) |
 | Depth Anything 3 Small/Base (offline keyframes) | Slow (~0.9 s GPU on Pixel 8a) | ~138 ms NPU (S26) | M | Apache-2.0 | Medium–High, offline only | [LiteRT DA3](https://huggingface.co/litert-community/Depth-Anything-3-Small) |
-| Owned voxel-hashed TSDF + MC replacing Tango3DR (CPU first) | Yes | Yes | L | own code | High long-term (unlocks everything else) | [Chisel paper](https://www.roboticsproceedings.org/rss11/p40.html) |
+| GLES 3.1 compute plane-sweep MVS on ARCore-posed keyframes (section 4.4b) | Yes at keyframe rate (**UNVERIFIED** timings) | Yes | M–L | own code (avoid OpenMVS AGPL and Niantic NC models) | Medium–High on textured objects: sharper metric depth than 160×120 |  [Kolev 2014](https://openaccess.thecvf.com/content_cvpr_2014/html/Kolev_Turning_Mobile_Phones_2014_CVPR_paper.html) |
+| Owned voxel-hashed TSDF + MC replacing Tango3DR (CPU first), confidence- and distance-weighted to tolerate noisy camera-only depth | Yes | Yes | L | own code | High long-term (unlocks everything else) | [Chisel paper](https://www.roboticsproceedings.org/rss11/p40.html) |
 | GLES 3.1 compute integration | Yes | Yes | M | own code | Medium: finer voxels at the same frame rate | [AOSP Vulkan/GLES req.](https://source.android.com/docs/core/graphics/implement-vulkan) |
 | Vulkan compute integration | Yes (Vulkan 1.1+) | Yes | L | own code | Medium–High | same |
 | Loop closure (anchor sub-volumes or RTAB-Map-style pose graph) | Yes | Yes | L | BSD (RTAB-Map w/o nonfree) | High for rooms | [RTAB-Map](https://github.com/introlab/rtabmap) |
@@ -477,14 +570,14 @@ Feasibility notes: "mid" means a 2023–2025 mid-range phone with ARCore Depth; 
 | Colour-map optimisation or MVS-Texturing after scan | Yes, offline | Yes | M–L | MIT / BSD-3 | High texture quality | [Zhou & Koltun](https://www.cs.princeton.edu/courses/archive/fall16/cos526/papers/zhou14.pdf), [MVS-Texturing](https://github.com/nmoehrle/mvs-texturing) |
 | Current screened PoissonRecon | Yes, offline (memory-bound) | Yes | S–M | MIT | Medium (watertight) | [PoissonRecon](https://github.com/mkazhdan/PoissonRecon) |
 | On-phone 3DGS training (Brush) + SPZ export | Marginal | Possible (minutes, ~3 GB) | L | Apache-2.0 / MIT | High visual realism, no geometry gain | [Brush](https://github.com/ArthurBrussee/brush) |
-| Camera2 DEPTH16 ToF path | Rare hardware | Rare | M | AOSP | High where present, tiny install base | [DEPTH16](https://developer.android.com/reference/android/graphics/ImageFormat#DEPTH16) |
-| Depth Pro / UniDepth / Metric3D | No | No | — | restrictive | — | [Depth Pro](https://github.com/apple/ml-depth-pro) |
+| ~~Camera2 DEPTH16 ToF path~~ | **Out of scope**: target phones have no ToF | — | — | — | — | [DEPTH16](https://developer.android.com/reference/android/graphics/ImageFormat#DEPTH16) |
+| Depth Pro / UniDepth / Metric3D / Depth Anything V2 Base–Large / SimpleRecon / MVSAnywhere | No | No | — | **Non-commercial or restrictive**: do not ship in a public GitHub release | — | [Depth Pro](https://github.com/apple/ml-depth-pro) |
 
 ### 4.9 Recommended roadmap
 
 **Quick wins** (days each, no new dependencies):
-1. Fix the build: remove `scanner/local.properties` from git, pin the NDK at r28 or later, move to AGP ≥ 8.5.1, ARCore 1.57 and targetSdk 36. Verify every `.so` for 16 KB alignment (A2, A3). Port phodina's CI and permission commits and RoellinRacing's `efea274`.
-2. Depth front end: fuse only fresh raw frames, use the 16-bit or metre APIs, per-image strides, intrinsics back-projection, and the y-interpolation fix. Remove the feature-point gate, filter AR Engine confidence, and remove the 10 s drop (R2–R7, R10, R13).
+1. Fix the build and release pipeline: remove `scanner/local.properties` from git, pin the NDK at r28 or later, move to AGP ≥ 8.5.1, ARCore 1.57 and targetSdk 35. Verify every `.so` for 16 KB alignment (A2, A3). Set up signed GitHub Releases from CI (section 8.3). Port phodina's CI and permission commits and RoellinRacing's `efea274`. Replace Play Store detection with `ArCoreApk.checkAvailability` (T5).
+2. Camera-only depth front end: fuse only fresh raw frames, use `AUTOMATIC` depth mode with raw depth, confidence as a weight, the 16-bit or metre APIs, per-image strides, intrinsics back-projection, and the y-interpolation fix. Remove the feature-point gate and the 10 s drop, and use autofocus (R2–R7, R13, T1–T6, T10). Add on-screen guidance to move sideways, since depth from motion needs parallax. Remove the ToF modes and `night_vision` (T7–T9).
 3. Texturing input: take the CPU camera image at the highest CPU resolution with image intrinsics, encoded off-thread (R1). Enable libjpeg-turbo NEON (P5).
 4. Stability: use one persistent worker thread instead of thread-per-frame and cross-thread unlocks (C1, C2). Replace `exit()` with error propagation (C3). Fix image I/O (C4, C5). Make the post-processing service a foreground service (A4). Use app-specific storage plus MediaStore export (A5).
 5. Rendering: VBOs per grid block and `const&` accessors (P1, P2). Write the dataset asynchronously (P3).
@@ -493,7 +586,8 @@ Feasibility notes: "mid" means a 2023–2025 mid-range phone with ARCore Depth; 
 **Medium** (weeks):
 1. An owned voxel-hashed TSDF and marching cubes behind the existing `Tango3DR_*`-shaped adapter, CPU first, with confidence weights. Validate against the old pipeline on recorded datasets, which the app already writes, and against CalculatedCausality's test fixtures.
 2. Move integration to GLES 3.1 compute after switching the EGL context to 3.x.
-3. Densify keyframes with Depth Anything V2-Small via LiteRT (GPU or NPU), scale-aligned to raw depth. Evaluate Prompt Depth Anything-Small as a drop-in upgrade.
+3. Densify keyframes with Depth Anything V2-Small via LiteRT (GPU or NPU), scale-aligned to raw depth (section 4.4 recipe). Ship the model in the APK or download it from GitHub Releases (section 8.1). Evaluate Prompt Depth Anything-Small as a drop-in upgrade.
+5. GLES 3.1 compute plane-sweep MVS on ARCore-posed keyframes (section 4.4b), fused with the same weights.
 4. Post-scan texture improvement: colour-map optimisation or MVS-Texturing-style view selection with seam levelling. Upgrade PoissonRecon.
 
 **Ambitious** (months):
