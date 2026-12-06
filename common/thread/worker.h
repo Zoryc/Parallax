@@ -56,6 +56,13 @@ namespace oc {
          *  the thread cannot be started; the caller then drops the frame. */
         bool Post(std::function<void()> job);
 
+        /** Queues a job, waiting while the queue is full (back-pressure). Returns false
+         *  only if the thread cannot be started. Never call it from this worker. */
+        bool PostWait(std::function<void()> job);
+
+        /** Blocks until every queued job has finished. Returns at once on this worker. */
+        void WaitIdle();
+
         /** True when called from this worker's thread. */
         bool IsWorkerThread();
 
@@ -68,11 +75,14 @@ namespace oc {
 
         static void* Main(void* self);
         void Run();
+        /** Starts the thread if needed; call with mutex_ held. */
+        bool StartLocked();
 
         std::string name_;
         size_t capacity_;
         std::mutex mutex_;
         std::condition_variable cv_;
+        std::condition_variable done_cv_;   // a job finished (room in the queue / idle)
         std::deque<std::function<void()> > queue_;
         size_t running_ = 0;
         bool started_ = false;

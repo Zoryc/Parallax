@@ -126,7 +126,8 @@ namespace oc {
             }
 
             if (ar->Process()) {
-                if (ar->GetPoseDiff() < 25) {
+                // one threshold for "tracking is back" and "fuse this frame"
+                if (ar->GetPoseDiff() < ARCoreService::kMaxPoseDiff) {
                     reconstruction.lost = false;
                     reconstruction.tracked = true;
                 }
@@ -139,7 +140,7 @@ namespace oc {
                     reconstruction.scene.UpdateFrustum(ar->GetView());
                 pos = reconstruction.scene.renderer->camera.position;
 
-                float maxDiff = 25;
+                const float maxDiff = ARCoreService::kMaxPoseDiff;
                 if (reconstruction.binder_.TryAcquire()) {
                     glm::mat4 lastMatrix = reconstruction.frame_calibration * reconstruction.frame_viewmat;
                     Image* lastFrame = 0;
@@ -418,6 +419,7 @@ namespace oc {
 
     void App::Extract(std::string path, int mode) {
         reconstruction.binder_.Acquire();
+        if (reconstruction.dataset) reconstruction.dataset->Flush(); //the exporters read dataset files directly
         reconstruction.render_mutex_.lock();
         if (mode == -100) {
             ExporterFloorplan floorplan;
@@ -510,6 +512,10 @@ namespace oc {
 
     bool App::Save(std::string filename) {
         reconstruction.binder_.Acquire();
+        //all queued dataset writes reach the files before anything reads or moves them
+        //(the CSV exporters below, Java's dataset copy, the next process); before
+        //render_mutex_, so the GL thread keeps drawing meanwhile
+        if (reconstruction.dataset) reconstruction.dataset->Flush();
         reconstruction.render_mutex_.lock();
         int count = 0;
         if (ar && ar->IsFaceMode()) {
@@ -595,13 +601,19 @@ namespace oc {
     void App::Texturize(std::string input, std::string output, bool poisson, bool twoPass) {
         LOGI("Texturize: start (poisson %d, two pass %d)", poisson, twoPass);
         reconstruction.binder_.Acquire();
+        if (reconstruction.dataset) reconstruction.dataset->Flush(); //postproc/texturize.cc reads dataset files directly
         reconstruction.render_mutex_.lock();
         reconstruction.lost = false;
         reconstruction.scan.Clear();
+        //a failed Tango3DR call has been reported (Errors): give the locks back and stop
+        auto fail = [this]() {
+            reconstruction.render_mutex_.unlock();
+            reconstruction.binder_.Release();
+        };
 
         if (poisson) {
             if (!reconstruction.InitTexturing(input, true)) return;
-            reconstruction.texturize.Process(input, false, false);
+            if (!reconstruction.texturize.Process(input, false, false)) return fail();
             reconstruction.texturize.SetEvent("POISSON");
             Poisson().Process(input);
             reconstruction.texturize.SetEvent("");
@@ -610,7 +622,7 @@ namespace oc {
         //texturize
         if (twoPass) {
             if (!reconstruction.InitTexturing(input, true)) return;
-            reconstruction.texturize.Process(output, true, false);
+            if (!reconstruction.texturize.Process(output, true, false)) return fail();
 
             std::vector<int> frames;
             {
@@ -625,11 +637,11 @@ namespace oc {
 
             if (!reconstruction.InitTexturing(output, false)) return;
             reconstruction.texturize.ApplyFrames(reconstruction.dataset, frames);
-            reconstruction.texturize.Process(output, true, poisson);
+            if (!reconstruction.texturize.Process(output, true, poisson)) return fail();
         } else {
             if (!reconstruction.InitTexturing(input, false)) return;
             reconstruction.texturize.ApplyFrames(reconstruction.dataset);
-            reconstruction.texturize.Process(output, true, poisson);
+            if (!reconstruction.texturize.Process(output, true, poisson)) return fail();
         }
 
         LOGI("Texturize: textured mesh written, reorienting");

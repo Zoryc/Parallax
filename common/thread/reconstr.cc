@@ -203,7 +203,8 @@ namespace oc {
         job_mark(); //3: texture frame (JPEG, sharpness, pose files)
 
         //process reconstructed geometry
-        int index = g_reconstruction->texturize.GetLatestIndex(g_reconstruction->dataset);
+        //in memory: GetLatestIndex reads state.txt, which would wait for the queued writes
+        int index = g_reconstruction->texturize.GetLastAdded();
         g_reconstruction->dataset->WritePreview(index, g_reconstruction->scan.Added());
         {
             std::lock_guard<std::mutex> render_lock(g_reconstruction->render_mutex_);
@@ -226,10 +227,11 @@ namespace oc {
         job_mark(); //6: post-process
         __android_log_print(ANDROID_LOG_INFO, "3DScanJob",
                             "frame %d: %d points, total %.0f ms = retango %.0f, yuv %.0f, tango3dr %.0f, "
-                            "texture frame %.0f, merge %.0f, pcl %.0f, post %.0f",
+                            "texture frame %.0f, merge %.0f, pcl %.0f, post %.0f; writer queue %d",
                             index, (int)g_reconstruction->frame_points.size(), job_ms[6], job_ms[0],
                             job_ms[1] - job_ms[0], job_ms[2] - job_ms[1], job_ms[3] - job_ms[2],
-                            job_ms[4] - job_ms[3], job_ms[5] - job_ms[4], job_ms[6] - job_ms[5]);
+                            job_ms[4] - job_ms[3], job_ms[5] - job_ms[4], job_ms[6] - job_ms[5],
+                            g_reconstruction->dataset->Pending());
 
         //photo mode
         if (g_reconstruction->photo_mode) {
@@ -536,7 +538,6 @@ namespace oc {
             int count, width, height;
             dataset->ReadState(count, width, height, temp, temp, temp, temp);
             int scale = width > 1000 ? 3 : 1;
-            texturize.SetCalibration(scan.Context(), dataset, scale);
             Tango3DR_ImageBuffer image;
             image.width = (uint32_t) width / scale;
             image.height = (uint32_t) height / scale;
@@ -552,6 +553,8 @@ namespace oc {
                 ss << count + 1;
                 texturize.SetEvent(ss.str());
 
+                //per-frame intrinsics, as the live fusion (GetCalibration) and ApplyFrames use
+                texturize.SetCalibration(scan.Context(), dataset, i, scale);
                 Tango3DR_Pose image_pose = texturize.Extract3DRPose(dataset->ReadPose(i)[COLOR_CAMERA]);
                 Tango3DR_PointCloud t3dr_depth = dataset->ReadPointCloud(i);
 

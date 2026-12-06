@@ -1,4 +1,5 @@
 #include "gl/renderer.h"
+#include "thread/errors.h"
 
 std::string RTTFragmentShader() {
   return "uniform sampler2D color_texture;\n"
@@ -53,7 +54,7 @@ namespace oc {
         }
     }
 
-    void GLRenderer::Init(int w, int h, int rw, int rh) {
+    bool GLRenderer::Init(int w, int h, int rw, int rh) {
         rWidth = rw;
         rHeight = rh;
         width = w;
@@ -85,9 +86,17 @@ namespace oc {
         glFramebufferTexture2D(GL_FRAMEBUFFER, GL_COLOR_ATTACHMENT0, GL_TEXTURE_2D, rendertexture[0], 0);
         glFramebufferRenderbuffer(GL_FRAMEBUFFER, GL_DEPTH_ATTACHMENT, GL_RENDERBUFFER, rboID[0]);
 
-        /// check FBO status
-        if(glCheckFramebufferStatus(GL_FRAMEBUFFER) != GL_FRAMEBUFFER_COMPLETE)
-            exit(EXIT_SUCCESS);
+        /// check FBO status: without a complete FBO, Rtt draws on screen and ReadRtt
+        /// gives blank images (pose correction then finds no features and is skipped)
+        GLenum status = glCheckFramebufferStatus(GL_FRAMEBUFFER);
+        bool complete = status == GL_FRAMEBUFFER_COMPLETE;
+        if (!complete) {
+            Errors::Report("glCheckFramebufferStatus", (int)status);
+            glBindFramebuffer(GL_FRAMEBUFFER, 0);
+            glDeleteFramebuffers(1, fboID);
+            delete[] fboID;
+            fboID = 0;
+        }
 
         //set viewport
         glBindFramebuffer(GL_FRAMEBUFFER, 0);
@@ -98,6 +107,7 @@ namespace oc {
         //set objects
         camera.projection = glm::perspective(glm::radians(45.0f), w / (float)h, 0.1f, 1000.0f);
         scene = new GLSL(RTTVertexShader(), RTTFragmentShader());
+        return complete;
     }
 
     Image* GLRenderer::ReadRtt() {
@@ -106,6 +116,11 @@ namespace oc {
 
     Image* GLRenderer::ReadRtt(int x, int y, int w, int h) {
         Image* output = new Image(w, h);
+        if (!fboID) {
+            //Init failed and reported it
+            memset(output->GetData(), 0, (size_t)w * h * 4);
+            return output;
+        }
         glBindFramebuffer(GL_FRAMEBUFFER, fboID[0]);
         glViewport(x, y, output->GetWidth(), output->GetHeight());
         glReadPixels(x, y, output->GetWidth(), output->GetHeight(), GL_RGBA, GL_UNSIGNED_BYTE, output->GetData());
@@ -128,7 +143,7 @@ namespace oc {
     }
 
     void GLRenderer::Rtt(bool enable) {
-        if (enable) {
+        if (enable && fboID) {
             glBindFramebuffer(GL_FRAMEBUFFER, fboID[0]);
             glViewport(0, 0, rWidth, rHeight);
             glClear(GL_COLOR_BUFFER_BIT | GL_DEPTH_BUFFER_BIT);

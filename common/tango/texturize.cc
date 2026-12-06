@@ -1,4 +1,5 @@
 #include <algorithm>
+#include <memory>
 #include <sstream>
 #include <sys/stat.h>
 #include <time.h>
@@ -27,42 +28,23 @@ namespace oc {
         const float kCoverDistance = 0.15f;   // m
         const float kCoverAngle = 15.0f;      // degrees
 
-        bool WriteFrameJpeg(Image* image, const std::string& filename, int quality) {
+        bool WriteFrameJpeg(const unsigned char* rgba, int width, int height, const std::string& filename, int quality) {
             tjhandle handle = tjInitCompress();
             if (!handle)
                 return false;
             unsigned char* dst = nullptr;
             unsigned long size = 0;
-            int ret = tjCompress2(handle, image->GetData(), image->GetWidth(), 0, image->GetHeight(),
+            int ret = tjCompress2(handle, const_cast<unsigned char*>(rgba), width, 0, height,
                                   TJPF_RGBA, &dst, &size, TJSAMP_444, quality, TJFLAG_BOTTOMUP | TJFLAG_FASTDCT);
-            bool ok = false;
-            if (ret == 0 && dst) {
-                FILE* file = fopen(filename.c_str(), "wb");
-                if (file) {
-                    ok = fwrite(dst, 1, size, file) == size;
-                    fclose(file);
-                }
-            }
+            bool ok = (ret == 0) && dst && Dataset::WriteFile(filename, dst, size);
             if (dst) tjFree(dst);
             tjDestroy(handle);
             return ok;
         }
 
-        // Variance of the Laplacian of the luma on a 4x subsampled grid: a standard
-        // focus / motion-blur measure (higher = sharper), like the texture measure in tools/mesh_stats.py.
-        // <frame>.tms holds "timestamp sharpness cx cy fx fy" (step 2); older datasets only
-        // the timestamp. One file instead of three: every file created in the dataset on
-        // shared storage costs about 25 ms on the S20 FE, on the frame worker.
-        // Returns how many values were read (1 = old dataset).
+        // Frame info file: see Dataset::ReadFrameInfo.
         int ReadFrameInfo(Dataset* dataset, int index, double* values) {
-            int count = 0;
-            FILE* file = fopen(dataset->GetFileName(index, ".tms").c_str(), "r");
-            if (file) {
-                while ((count < 6) && (fscanf(file, "%lf", &values[count]) == 1))
-                    count++;
-                fclose(file);
-            }
-            return count;
+            return dataset->ReadFrameInfo(index, values);
         }
 
         // Frames of the whole dataset (0..count-1) minus the motion-blurred ones (see
@@ -111,9 +93,10 @@ namespace oc {
             return output;
         }
 
-        float Sharpness(Image* image) {
-            const int w = image->GetWidth(), h = image->GetHeight();
-            const unsigned char* d = image->GetData();
+        // Variance of the Laplacian of the luma on a 4x subsampled grid: a standard
+        // focus / motion-blur measure (higher = sharper), like the texture measure in
+        // tools/mesh_stats.py. Stored in <frame>.tms; ApplyFrames leaves out blurred frames.
+        float Sharpness(const unsigned char* d, int w, int h) {
             auto luma = [&](int x, int y) {
                 const unsigned char* p = d + (y * w + x) * 4;
                 return (77 * p[0] + 150 * p[1] + 29 * p[2]) >> 8;
@@ -134,7 +117,7 @@ namespace oc {
         }
     }
 
-    TangoTexturize::TangoTexturize() : poses(0), width(0), height(0),
+    TangoTexturize::TangoTexturize() : poses(0), context(nullptr), width(0), height(0),
                                        meshSimplification(10),
                                        scale(1),
                                        textureCount(4),
@@ -142,35 +125,44 @@ namespace oc {
                                        useDistortion(false) {}
 
     void TangoTexturize::Add(Image *image, double timestamp, Tango3DR_CameraCalibration *camera,
-                             std::vector<glm::mat4> matrix, Dataset* dataset) {
+                             const std::vector<glm::mat4>& matrix, Dataset* dataset) {
         if (poses == 0)
             UpdatePoses(dataset);
 
-        //save frame
+        //save frame: JPEG encoding, the sharpness measure and the file writes run on the
+        //dataset writer thread (review P3), from a copy of the frame (the GL thread
+        //replaces frame_image with the next frame)
         width = image->GetWidth();
         height = image->GetHeight();
-        struct timespec t0, t1, t2;
-        clock_gettime(CLOCK_MONOTONIC, &t0);
-        WriteFrameJpeg(image, dataset->GetFileName(poses, ".jpg"), kTextureFrameJpegQuality);
-        clock_gettime(CLOCK_MONOTONIC, &t1);
+        int index = poses;
+        int w = width, h = height;
+        auto rgba = std::make_shared<std::vector<unsigned char> >(image->GetData(), image->GetData() + (size_t)w * h * 4);
+        double cx = camera->cx, cy = camera->cy, fx = camera->fx, fy = camera->fy;
+        std::string jpg = dataset->GetFileName(index, ".jpg");
+        std::string tms = dataset->GetFileName(index, ".tms");
+        dataset->Post([rgba, w, h, index, jpg, tms, timestamp, cx, cy, fx, fy] {
+            struct timespec t0, t1, t2;
+            clock_gettime(CLOCK_MONOTONIC, &t0);
+            if (!WriteFrameJpeg(rgba->data(), w, h, jpg, kTextureFrameJpegQuality))
+                Errors::Report("texture frame JPEG", index);
+            clock_gettime(CLOCK_MONOTONIC, &t1);
 
-        //sharpness (used by ApplyFrames to leave out blurred frames)
-        float value = Sharpness(image);
-        clock_gettime(CLOCK_MONOTONIC, &t2);
-        LOGI("texture frame %d: %dx%d, jpeg %.0f ms, sharpness %.0f (%.0f ms)", poses, image->GetWidth(),
-             image->GetHeight(), (t1.tv_sec - t0.tv_sec) * 1e3 + (t1.tv_nsec - t0.tv_nsec) * 1e-6, value,
-             (t2.tv_sec - t1.tv_sec) * 1e3 + (t2.tv_nsec - t1.tv_nsec) * 1e-6);
+            //sharpness (used by ApplyFrames to leave out blurred frames)
+            float value = Sharpness(rgba->data(), w, h);
+            clock_gettime(CLOCK_MONOTONIC, &t2);
+            LOGI("texture frame %d: %dx%d, jpeg %.0f ms, sharpness %.0f (%.0f ms)", index, w, h,
+                 (t1.tv_sec - t0.tv_sec) * 1e3 + (t1.tv_nsec - t0.tv_nsec) * 1e-6, value,
+                 (t2.tv_sec - t1.tv_sec) * 1e3 + (t2.tv_nsec - t1.tv_nsec) * 1e-6);
+
+            //timestamp, sharpness and this frame's intrinsics (autofocus moves them;
+            //ApplyFrames and Undo use them per frame): "timestamp sharpness cx cy fx fy"
+            char buffer[256];
+            int size = snprintf(buffer, sizeof(buffer), "%lf %f %lf %lf %lf %lf", timestamp, value, cx, cy, fx, fy);
+            Dataset::WriteFile(tms, buffer, (size_t)std::max(0, size));
+        });
 
         //save transform
-        dataset->WritePose(poses, matrix);
-
-        //save timestamp, sharpness and this frame's intrinsics (autofocus moves them;
-        //ApplyFrames uses them per frame)
-        FILE* file = fopen(dataset->GetFileName(poses, ".tms").c_str(), "w");
-        if (file) {
-            fprintf(file, "%lf %f %lf %lf %lf %lf", timestamp, value, camera->cx, camera->cy, camera->fx, camera->fy);
-            fclose(file);
-        }
+        dataset->WritePose(index, matrix);
 
         //save state
         poses++;
@@ -255,8 +247,10 @@ namespace oc {
                 Tango3DR_TexturingContext_setColorCalibration(context, &camera);
             }
             Tango3DR_Status ret = Tango3DR_updateTexture(context, &image, &t3dr_image_pose);
-            if (ret != TANGO_3DR_SUCCESS)
-                exit(EXIT_SUCCESS);
+            if (ret != TANGO_3DR_SUCCESS) {
+                //this frame does not contribute; the others still can
+                Errors::Report("Tango3DR_updateTexture", ret);
+            }
         }
         delete[] image.data;
     }
@@ -298,14 +292,18 @@ namespace oc {
         Tango3DR_Mesh mesh;
         Tango3DR_Status ret;
         ret = Tango3DR_Mesh_loadFromObj(filename.c_str(), &mesh);
-        if (ret != TANGO_3DR_SUCCESS)
-            exit(EXIT_SUCCESS);
+        if (ret != TANGO_3DR_SUCCESS) {
+            Errors::Report("Tango3DR_Mesh_loadFromObj", ret);
+            if (verbose)
+                event = "";
+            return false;
+        }
 
         //prevent crash on saving empty model
         if (mesh.num_faces == 0) {
             ret = Tango3DR_Mesh_destroy(&mesh);
             if (ret != TANGO_3DR_SUCCESS)
-                exit(EXIT_SUCCESS);
+                Errors::Report("Tango3DR_Mesh_destroy", ret);
             if (verbose)
                 event = "";
             return false;
@@ -313,39 +311,47 @@ namespace oc {
 
         //create texturing context
         ScaleMesh(&mesh, scale);
-        CreateContext(&mesh, verbose, ignoreConfig);
+        bool ok = CreateContext(&mesh, verbose, ignoreConfig);
         ret = Tango3DR_Mesh_destroy(&mesh);
         if (ret != TANGO_3DR_SUCCESS)
-            exit(EXIT_SUCCESS);
-        return true;
+            Errors::Report("Tango3DR_Mesh_destroy", ret);
+        if (!ok && verbose)
+            event = "";
+        return ok;
     }
 
-    void TangoTexturize::Process(std::string filename, bool verbose, bool poisson) {
+    bool TangoTexturize::Process(std::string filename, bool verbose, bool poisson) {
         //texturize mesh
         if (verbose)
             event = "UNWRAP";
         Tango3DR_Mesh mesh;
         Tango3DR_Status ret;
         ret = Tango3DR_getTexturedMesh(context, &mesh);
-        if (ret != TANGO_3DR_SUCCESS)
-            exit(EXIT_SUCCESS);
+        if (ret != TANGO_3DR_SUCCESS) {
+            Errors::Report("Tango3DR_getTexturedMesh", ret);
+            DestroyContext();
+            event = "";
+            return false;
+        }
 
         //save
         if (verbose)
             event = "CONVERT";
         ScaleMesh(&mesh, 1.0f / scale);
         ret = Tango3DR_Mesh_saveToObj(&mesh, filename.c_str());
-        if (ret != TANGO_3DR_SUCCESS)
-            exit(EXIT_SUCCESS);
+        bool saved = ret == TANGO_3DR_SUCCESS;
+        if (!saved)
+            Errors::Report("Tango3DR_Mesh_saveToObj", ret);
 
         //cleanup
         ret = Tango3DR_Mesh_destroy(&mesh);
         if (ret != TANGO_3DR_SUCCESS)
-            exit(EXIT_SUCCESS);
-        ret = Tango3DR_TexturingContext_destroy(context);
-        if (ret != TANGO_3DR_SUCCESS)
-            exit(EXIT_SUCCESS);
-        context = 0;
+            Errors::Report("Tango3DR_Mesh_destroy", ret);
+        DestroyContext();
+        if (!saved) {
+            event = "";
+            return false;
+        }
 
         //add alpha channel to textures
         if (poisson) {
@@ -392,26 +398,59 @@ namespace oc {
             }
         }
         event = "";
+        return true;
     }
 
-    void TangoTexturize::CreateContext(Tango3DR_Mesh* mesh, bool verbose, bool ignoreConfig) {
+    void TangoTexturize::DestroyContext() {
+        if (!context)
+            return;
+        Tango3DR_Status ret = Tango3DR_TexturingContext_destroy(context);
+        if (ret != TANGO_3DR_SUCCESS)
+            Errors::Report("Tango3DR_TexturingContext_destroy", ret);
+        context = 0;
+    }
+
+    bool TangoTexturize::CreateContext(Tango3DR_Mesh* mesh, bool verbose, bool ignoreConfig) {
         if (verbose)
             event = "SIMPLIFY";
+        DestroyContext();
         Tango3DR_Config textureConfig = Tango3DR_Config_create(TANGO_3DR_CONFIG_TEXTURING);
-        if (Tango3DR_Config_setInt32(textureConfig, "texturing_backend", TANGO_3DR_CPU_TEXTURING) != TANGO_3DR_SUCCESS) exit(EXIT_SUCCESS);
-        if (ignoreConfig) {
-            if (Tango3DR_Config_setInt32(textureConfig, "max_num_textures", 1) != TANGO_3DR_SUCCESS) exit(EXIT_SUCCESS);
-            if (Tango3DR_Config_setInt32(textureConfig, "mesh_simplification_factor", 5) != TANGO_3DR_SUCCESS) exit(EXIT_SUCCESS);
-            if (Tango3DR_Config_setInt32(textureConfig, "texture_size", 4096) != TANGO_3DR_SUCCESS) exit(EXIT_SUCCESS);
-        } else {
-            if (Tango3DR_Config_setInt32(textureConfig, "max_num_textures", textureCount) != TANGO_3DR_SUCCESS) exit(EXIT_SUCCESS);
-            if (Tango3DR_Config_setInt32(textureConfig, "mesh_simplification_factor", meshSimplification) != TANGO_3DR_SUCCESS) exit(EXIT_SUCCESS);
-            if (Tango3DR_Config_setInt32(textureConfig, "texture_size", textureResolution) != TANGO_3DR_SUCCESS) exit(EXIT_SUCCESS);
-            if (Tango3DR_Config_setDouble(textureConfig, "min_resolution", 0.001 * scale) != TANGO_3DR_SUCCESS) exit(EXIT_SUCCESS);
+        if (!textureConfig) {
+            Errors::Report("Tango3DR_Config_create", 0);
+            return false;
         }
-        context = Tango3DR_TexturingContext_create(textureConfig, mesh);
-        if (context == nullptr) exit(EXIT_SUCCESS);
+        auto setInt = [&](const char* key, int value) {
+            Tango3DR_Status ret = Tango3DR_Config_setInt32(textureConfig, key, value);
+            if (ret != TANGO_3DR_SUCCESS)
+                Errors::Report(key, ret);
+            return ret == TANGO_3DR_SUCCESS;
+        };
+        bool ok = setInt("texturing_backend", TANGO_3DR_CPU_TEXTURING);
+        if (ignoreConfig) {
+            ok = ok && setInt("max_num_textures", 1);
+            ok = ok && setInt("mesh_simplification_factor", 5);
+            ok = ok && setInt("texture_size", 4096);
+        } else {
+            ok = ok && setInt("max_num_textures", textureCount);
+            ok = ok && setInt("mesh_simplification_factor", meshSimplification);
+            ok = ok && setInt("texture_size", textureResolution);
+            if (ok) {
+                Tango3DR_Status ret = Tango3DR_Config_setDouble(textureConfig, "min_resolution", 0.001 * scale);
+                if (ret != TANGO_3DR_SUCCESS) {
+                    Errors::Report("min_resolution", ret);
+                    ok = false;
+                }
+            }
+        }
+        if (ok) {
+            context = Tango3DR_TexturingContext_create(textureConfig, mesh);
+            if (context == nullptr) {
+                Errors::Report("Tango3DR_TexturingContext_create", 0);
+                ok = false;
+            }
+        }
         Tango3DR_Config_destroy(textureConfig);
+        return ok;
     }
 
     void TangoTexturize::UpdatePoses(Dataset* dataset) {
@@ -433,6 +472,25 @@ namespace oc {
     }
 
     void TangoTexturize::SetCalibration(Tango3DR_ReconstructionContext context, Dataset* dataset, int scale) {
+        Tango3DR_CameraCalibration camera = GetCalibration(dataset, scale);
+        Tango3DR_ReconstructionContext_setColorCalibration(context, &camera);
+    }
+
+    void TangoTexturize::SetCalibration(Tango3DR_ReconstructionContext context, Dataset* dataset, int index, int scale) {
+        Tango3DR_CameraCalibration camera = GetCalibration(dataset, scale);
+        //this frame's intrinsics (full-size pixels, step 2+): autofocus moves them during
+        //a scan; datasets without them keep the state calibration (the last frame's)
+        double info[6];
+        if (dataset->ReadFrameInfo(index, info) == 6) {
+            camera.cx = info[2] / (double)scale;
+            camera.cy = info[3] / (double)scale;
+            camera.fx = info[4] / (double)scale;
+            camera.fy = info[5] / (double)scale;
+        }
+        Tango3DR_ReconstructionContext_setColorCalibration(context, &camera);
+    }
+
+    Tango3DR_CameraCalibration TangoTexturize::GetCalibration(Dataset* dataset, int scale) {
         Tango3DR_CameraCalibration camera;
 
         std::vector<float> distortion = dataset->ReadDistortion();
@@ -446,7 +504,7 @@ namespace oc {
         camera.cy /= (float)scale;
         camera.fx /= (float)scale;
         camera.fy /= (float)scale;
-        Tango3DR_ReconstructionContext_setColorCalibration(context, &camera);
+        return camera;
     }
 
     void TangoTexturize::ScaleMesh(Tango3DR_Mesh *mesh, float s) {

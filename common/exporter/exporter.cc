@@ -8,6 +8,7 @@ void(*g_exporter_callback)(int current, int count) = 0;
 int Exporter::GetPoseCount(Dataset* dataset)
 {
     int poseCount = 0;
+    dataset->Flush();
     FILE* file = fopen((dataset->GetPath() + "/state.txt").c_str(), "r");
     if (file)
     {

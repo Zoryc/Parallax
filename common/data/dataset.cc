@@ -1,9 +1,96 @@
 #include "data/dataset.h"
+#include "gl/opengl.h"
+#include <algorithm>
+#include <cstdlib>
+#include <cstring>
+#include <memory>
 #include <sstream>
+#ifdef ANDROID
+#include <sys/system_properties.h>
+#include "thread/worker.h"
+#endif
 
 namespace oc {
+
+#ifdef ANDROID
+    namespace {
+        // One writer thread for the process, never destroyed (see Worker). 16 jobs: a
+        // fused frame queues about 5 (texture frame, pose, state, preview, point cloud),
+        // so the queue holds about three frames; then the frame worker waits.
+        Worker* Writer() {
+            static Worker* writer = new Worker("3dr-writer", 16);
+            return writer;
+        }
+
+        bool SyncWritesRequested() {
+            char value[PROP_VALUE_MAX] = {0};
+            __system_property_get("debug.scanner.dataset_sync", value);
+            return strcmp(value, "1") == 0;
+        }
+    }
+#endif
+
     Dataset::Dataset(std::string path) {
         dataset = path;
+#ifdef ANDROID
+        sync_ = SyncWritesRequested();
+        LOGI("Dataset %s: %s writes", path.c_str(), sync_ ? "synchronous" : "asynchronous");
+#else
+        sync_ = true;
+#endif
+    }
+
+    Dataset::~Dataset() {
+        Flush();
+    }
+
+    void Dataset::Flush() {
+#ifdef ANDROID
+        if (!sync_)
+            Writer()->WaitIdle();
+#endif
+    }
+
+    int Dataset::Pending() {
+#ifdef ANDROID
+        if (!sync_)
+            return (int)Writer()->Pending();
+#endif
+        return 0;
+    }
+
+    void Dataset::Post(std::function<void()> job) {
+#ifdef ANDROID
+        // on the writer itself (a job that writes more): run inline, PostWait would wait
+        // for room that only this thread can make
+        if (!sync_ && !Writer()->IsWorkerThread() && Writer()->PostWait(job))
+            return;
+#endif
+        job();
+    }
+
+    bool Dataset::WriteFile(const std::string& filename, const void* data, size_t size) {
+        FILE* file = fopen(filename.c_str(), "wb");
+        if (!file) {
+            LOGE("Dataset: cannot create %s", filename.c_str());
+            return false;
+        }
+        bool ok = fwrite(data, 1, size, file) == size;
+        if (fclose(file) != 0)
+            ok = false;
+        if (!ok)
+            LOGE("Dataset: writing %s failed", filename.c_str());
+        return ok;
+    }
+
+    void Dataset::WriteAsync(const std::string& filename, std::string bytes) {
+        if (sync_) {
+            WriteFile(filename, bytes.data(), bytes.size());
+            return;
+        }
+        // the lambda owns the bytes: the caller's data may change or be freed at once
+        auto shared = std::make_shared<std::string>(std::move(bytes));
+        Post([filename, shared] { WriteFile(filename, shared->data(), shared->size()); });
     }
 
     std::string Dataset::GetFileName(int index, std::string extension) {
@@ -16,6 +103,7 @@ namespace oc {
     }
 
     std::vector<float> Dataset::ReadDistortion() {
+        Flush();
         std::vector<float> output;
 
         int size = 0;
@@ -38,8 +126,13 @@ namespace oc {
     }
 
     std::vector<glm::mat4> Dataset::ReadPose(int index) {
+        Flush();
         std::vector<glm::mat4> output;
         FILE* file = fopen(GetFileName(index, ".mat").c_str(), "r");
+        if (!file) {
+            LOGE("Dataset: no pose file %d", index);
+            return std::vector<glm::mat4>(MAX_CAMERA, glm::mat4(1));
+        }
         for (int i = 0; i < MAX_CAMERA; i++) {
             glm::mat4 mat(0);
             for (int j = 0; j < 4; j++) {
@@ -55,6 +148,7 @@ namespace oc {
     }
 
     void Dataset::ReadState(int &count, int &width, int &height, double& cx, double& cy, double& fx, double& fy) {
+        Flush();
         FILE* file = fopen((dataset + "/state.txt").c_str(), "r");
         if (file) {
             fscanf(file, "%d %d %d %lf %lf %lf %lf\n", &count, &width, &height, &cx, &cy, &fx, &fy);
@@ -63,6 +157,7 @@ namespace oc {
     }
 
     float Dataset::ReadYaw() {
+        Flush();
         float yaw = -90;
         FILE* file = fopen((dataset + "/rotation.txt").c_str(), "r");
         if (file) {
@@ -72,73 +167,105 @@ namespace oc {
         return yaw;
     }
 
-    void Dataset::WriteDistortion(std::vector<float> data) {
-        // Called for every fused frame with the same values (ARCore reports none); a file
-        // create on shared storage costs about 25 ms, so write only when it changes.
+    void Dataset::WriteDistortion(const std::vector<float>& data) {
+        // Called for every fused frame with the same values (ARCore reports none): write
+        // only when it changes.
         if (distortion_written && (data == written_distortion))
             return;
-        FILE* file = fopen((dataset + "/distortion.txt").c_str(), "w");
-        if (!file)
-            return;
-        fprintf(file, "%d\n", (int)data.size());
-        for (int i = 0; i < data.size(); i++) {
-            fprintf(file, "%f\n", data[i]);
+        std::ostringstream ss;
+        char buffer[64];
+        snprintf(buffer, sizeof(buffer), "%d\n", (int)data.size());
+        ss << buffer;
+        for (float value : data) {
+            snprintf(buffer, sizeof(buffer), "%f\n", value);
+            ss << buffer;
         }
-        if (fclose(file) == 0) {
-            written_distortion = data;
-            distortion_written = true;
-        }
+        WriteAsync(dataset + "/distortion.txt", ss.str());
+        written_distortion = data;
+        distortion_written = true;
     }
 
-    void Dataset::WritePose(int index, std::vector<glm::mat4> pose) {
-        FILE* file = fopen(GetFileName(index, ".mat").c_str(), "w");
+    int Dataset::ReadFrameInfo(int index, double* values) {
+        Flush();
+        int count = 0;
+        FILE* file = fopen(GetFileName(index, ".tms").c_str(), "r");
+        if (file) {
+            while ((count < 6) && (fscanf(file, "%lf", &values[count]) == 1))
+                count++;
+            fclose(file);
+        }
+        return count;
+    }
+
+    void Dataset::WritePose(int index, const std::vector<glm::mat4>& pose) {
+        std::ostringstream ss;
+        char buffer[256];
         for (int k = 0; k < MAX_CAMERA; k++)
-            for (int i = 0; i < 4; i++)
-                fprintf(file, "%f %f %f %f\n", pose[k][i][0], pose[k][i][1],
-                                               pose[k][i][2], pose[k][i][3]);
-        fclose(file);
+            for (int i = 0; i < 4; i++) {
+                snprintf(buffer, sizeof(buffer), "%f %f %f %f\n", pose[k][i][0], pose[k][i][1],
+                                                               pose[k][i][2], pose[k][i][3]);
+                ss << buffer;
+            }
+        WriteAsync(GetFileName(index, ".mat"), ss.str());
     }
 
     void Dataset::WriteState(int count, int width, int height, double cx, double cy, double fx, double fy) {
-        FILE* file = fopen((dataset + "/state.txt").c_str(), "w");
-        fprintf(file, "%d %d %d %lf %lf %lf %lf\n", count, width, height, cx, cy, fx, fy);
-        fclose(file);
+        char buffer[256];
+        int size = snprintf(buffer, sizeof(buffer), "%d %d %d %lf %lf %lf %lf\n", count, width, height, cx, cy, fx, fy);
+        WriteAsync(dataset + "/state.txt", std::string(buffer, (size_t)std::max(0, size)));
     }
 
     void Dataset::WriteYaw(float yaw) {
-        FILE* file = fopen((dataset + "/rotation.txt").c_str(), "w");
-        fprintf(file, "%f\n", yaw);
-        fclose(file);
+        // rotation.txt is written once per session from the GL thread: never queue there
+        // (PostWait could block the frame), write directly.
+        char buffer[64];
+        int size = snprintf(buffer, sizeof(buffer), "%f\n", yaw);
+        WriteFile(dataset + "/rotation.txt", buffer, (size_t)std::max(0, size));
     }
 
     Tango3DR_PointCloud Dataset::ReadPointCloud(int index) {
+        Flush();
 
         Tango3DR_PointCloud t3dr_depth;
+        t3dr_depth.num_points = 0;
         FILE* file = fopen(GetFileName(index, ".pcl").c_str(), "rb");
-        fread(&t3dr_depth.num_points, sizeof(int), 1, file);
+        if (!file || (fread(&t3dr_depth.num_points, sizeof(uint32_t), 1, file) != 1))
+            t3dr_depth.num_points = 0;
 
 #ifdef ANDROID
         Tango3DR_PointCloud_init(t3dr_depth.num_points, &t3dr_depth);
 #else
         t3dr_depth.points = new Tango3DR_Vector4[t3dr_depth.num_points];
 #endif
-        fread(t3dr_depth.points, sizeof(Tango3DR_Vector4), t3dr_depth.num_points, file);
-        fclose(file);
+        if (file) {
+            if (fread(t3dr_depth.points, sizeof(Tango3DR_Vector4), t3dr_depth.num_points, file) != t3dr_depth.num_points)
+                LOGE("Dataset: point cloud %d is truncated", index);
+            fclose(file);
+        }
         return t3dr_depth;
     }
 
-    void Dataset::WritePointCloud(int index, Tango3DR_PointCloud t3dr_depth) {
-        FILE* file = fopen(GetFileName(index, ".pcl").c_str(), "wb");
-        fwrite(&t3dr_depth.num_points, sizeof(uint32_t), 1, file);
-        fwrite(t3dr_depth.points, sizeof(Tango3DR_Vector4), t3dr_depth.num_points, file);
-        fclose(file);
+    void Dataset::WritePointCloud(int index, const Tango3DR_PointCloud& t3dr_depth) {
+        std::string bytes;
+        size_t points = sizeof(Tango3DR_Vector4) * t3dr_depth.num_points;
+        bytes.resize(sizeof(uint32_t) + points);
+        memcpy(&bytes[0], &t3dr_depth.num_points, sizeof(uint32_t));
+        if (points > 0)
+            memcpy(&bytes[sizeof(uint32_t)], t3dr_depth.points, points);
+        WriteAsync(GetFileName(index, ".pcl"), std::move(bytes));
     }
 
     std::vector<std::pair<GridIndex, Tango3DR_Mesh *> > Dataset::ReadPreview(int index, bool empty) {
+        Flush();
         FILE* file = fopen(GetFileName(index, ".bin").c_str(), "rb");
         std::vector<std::pair<GridIndex, Tango3DR_Mesh *>> output;
         int count = 0;
-        fread(&count, sizeof(int), 1, file);
+        if (!file) {
+            LOGE("Dataset: no preview file %d", index);
+            return output;
+        }
+        if (fread(&count, sizeof(int), 1, file) != 1)
+            count = 0;
         for (int i = 0; i < count; i++) {
             std::pair<GridIndex, Tango3DR_Mesh *> p;
             fread(p.first.indices, sizeof(Tango3DR_GridIndex), 1, file);
@@ -169,21 +296,25 @@ namespace oc {
         return output;
     }
 
-    void Dataset::WritePreview(int index, std::vector<std::pair<GridIndex, Tango3DR_Mesh *>> preview) {
-        FILE* file = fopen(GetFileName(index, ".bin").c_str(), "wb");
+    void Dataset::WritePreview(int index, const std::vector<std::pair<GridIndex, Tango3DR_Mesh *>>& preview) {
+        // serialised now: the meshes belong to TangoScan, which replaces them later
+        std::string bytes;
+        auto append = [&bytes](const void* data, size_t size) {
+            if (size > 0) bytes.append(static_cast<const char*>(data), size);
+        };
         int count = preview.size();
-        fwrite(&count, sizeof(int), 1, file);
-        for (std::pair<GridIndex, Tango3DR_Mesh *>& p : preview) {
-            fwrite(p.first.indices, sizeof(Tango3DR_GridIndex), 1, file);
+        append(&count, sizeof(int));
+        for (const std::pair<GridIndex, Tango3DR_Mesh *>& p : preview) {
+            append(p.first.indices, sizeof(Tango3DR_GridIndex));
         }
-        for (std::pair<GridIndex, Tango3DR_Mesh *>& p : preview) {
-            fwrite(&p.second->num_faces, sizeof(uint32_t), 1, file);
-            fwrite(&p.second->num_vertices, sizeof(uint32_t), 1, file);
-            fwrite(p.second->vertices, sizeof(Tango3DR_Vector3), p.second->num_vertices, file);
-            fwrite(p.second->normals, sizeof(Tango3DR_Vector3), p.second->num_vertices, file);
-            fwrite(p.second->colors, sizeof(Tango3DR_Color), p.second->num_vertices, file);
-            fwrite(p.second->faces, sizeof(Tango3DR_Face), p.second->num_faces, file);
+        for (const std::pair<GridIndex, Tango3DR_Mesh *>& p : preview) {
+            append(&p.second->num_faces, sizeof(uint32_t));
+            append(&p.second->num_vertices, sizeof(uint32_t));
+            append(p.second->vertices, sizeof(Tango3DR_Vector3) * p.second->num_vertices);
+            append(p.second->normals, sizeof(Tango3DR_Vector3) * p.second->num_vertices);
+            append(p.second->colors, sizeof(Tango3DR_Color) * p.second->num_vertices);
+            append(p.second->faces, sizeof(Tango3DR_Face) * p.second->num_faces);
         }
-        fclose(file);
+        WriteAsync(GetFileName(index, ".bin"), std::move(bytes));
     }
 }

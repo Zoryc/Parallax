@@ -29,8 +29,10 @@ namespace oc {
          * @param h is screen height
          * @param rw is RTT width
          * @param rh is RTT height
+         * @return false if the render-to-texture FBO is incomplete (reported with
+         *         Errors; Rtt then renders on screen and ReadRtt returns blank images)
          */
-        void Init(int w, int h, int rw, int rh);
+        bool Init(int w, int h, int rw, int rh);
 
         /**
          * @brief Gets CPU access to texture
