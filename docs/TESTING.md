@@ -213,3 +213,30 @@ Status on 2026-12-04 (Windows 11, i5-11400F):
   even if the app launches; use the emulator for UI, file and sideload flows, and a real phone for
   scanning. `arcore.cc` now logs a failed `ArSession_create`, but the native code still does not stop
   when it fails.
+
+### Phone test, 2026-12-06 (Samsung S20 FE SM-G781W, Android 13, no ToF, ARCore APK 1.57)
+
+Debug build of the step 1 branch, one camera-only scan, compared with the scan made on 2026-12-04 with
+the original 2022 GitHub release (ARCore SDK 1.31, private depth mode 4):
+
+| | 2026-12-04 (old) | 2026-12-06 (step 1) |
+|---|---|---|
+| triangles | 25,553 | 65,190 |
+| components after 0.5 mm weld (largest share) | 3 (98.9 %) | 4 (98.1 %) |
+| open-edge share | 6.39 % | 4.51 % |
+| area / bbox (m) | 14.3 m² / 2.6 × 2.5 × 3.4 | 36.9 m² / 4.0 × 2.9 × 6.0 |
+| texture lap_var mean (sharpness) | 525 | 677 |
+| `spherical_rectifier.cc:161` RET_CHECK | 217 in 25 s (8.6/s) | 458 in 69 s (6.7/s) |
+
+- App starts, `ArCoreApk` reports `SUPPORTED_INSTALLED`, the ARCore path is used, the scan saves. The
+  process restarts between screens are the app's own `System.exit(0)` calls (same pattern as the old
+  release).
+- **The RET_CHECK errors are not fixed.** They come at about the same rate per second with
+  `AR_DEPTH_MODE_AUTOMATIC` as with the old private mode 4, so the private mode was not their cause.
+  The message is `options_.unrectified_camera_model_type == Spherical` inside ARCore's motion-stereo
+  depth; it belongs to the depth pipeline (step 2).
+- The second scan covers a 2.6× larger area, so the geometry and texture numbers are not a like-for-like
+  comparison; they show no regression, not an improvement.
+- A 363-byte `null.png` appeared in `Documents/3D Live Scanner/` after the scan (not seen with the old
+  release); not investigated.
+- USB to this phone drops often (Windows loses the device); `adb pull` may need retries.
