@@ -67,23 +67,56 @@ public class Compatibility {
         return availability;
     }
 
-    /** True once a definite ARCore availability is known (so UI-thread calls are exact). */
+    /** Set after the first background check, even if ARCore never gave a definite answer. */
+    private static volatile boolean sCheckedInBackground = false;
+
+    /**
+     * True once a definite ARCore availability is known (so UI-thread calls are exact),
+     * or once a background check has run (if ARCore still says "checking" after ~2 s,
+     * callers go on with that answer instead of checking again forever).
+     */
     public static boolean isArCoreAvailabilityKnown() {
-        return sArCoreAvailability != null;
+        return (sArCoreAvailability != null) || sCheckedInBackground;
     }
+
+    private static final Object sCheckLock = new Object();
+    private static boolean sChecking = false;
+    private static Activity sPendingActivity = null;
+    private static Runnable sPendingDone = null;
 
     /**
      * Runs the (up to ~2 s) availability check on a background thread, then runs
-     * onDone on the UI thread of the activity (unless it is finishing by then).
+     * onDone on the UI thread of the activity (unless it is finishing by then). Only one
+     * check runs at a time: a call while one is running replaces the pending callback,
+     * so repeated onResume calls run onDone once, for the latest activity.
      */
     public static void checkArCoreAvailabilityAsync(Activity activity, Runnable onDone) {
+        synchronized (sCheckLock) {
+            sPendingActivity = activity;
+            sPendingDone = onDone;
+            if (sChecking)
+                return;
+            sChecking = true;
+        }
         Context app = activity.getApplicationContext();
         new Thread(() -> {
             getArCoreAvailability(app);
-            activity.runOnUiThread(() -> {
-                if (!activity.isFinishing() && !activity.isDestroyed())
-                    onDone.run();
-            });
+            sCheckedInBackground = true;
+            Activity target;
+            Runnable done;
+            synchronized (sCheckLock) {
+                target = sPendingActivity;
+                done = sPendingDone;
+                sPendingActivity = null;
+                sPendingDone = null;
+                sChecking = false;
+            }
+            if ((target != null) && (done != null)) {
+                target.runOnUiThread(() -> {
+                    if (!target.isFinishing() && !target.isDestroyed())
+                        done.run();
+                });
+            }
         }, "arcore-availability").start();
     }
 

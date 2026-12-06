@@ -319,6 +319,15 @@ public class FileManager extends AbstractActivity implements View.OnClickListene
   }
 
   protected void setupPermissions() {
+    // ArCoreApk.checkAvailability can need up to ~2 s on a cold start: never wait for
+    // it on the UI thread. Check in the background, then come back here. This must come
+    // before the permission check below, which clears allowedToAskForPermissions: doing
+    // it after showed "permissions required" instead of the system dialog on first launch.
+    if (!Compatibility.isArCoreAvailabilityKnown()) {
+      Compatibility.checkArCoreAvailabilityAsync(this, this::setupPermissions);
+      return;
+    }
+
     String[] permissions = {
             Manifest.permission.CAMERA,
             Manifest.permission.INTERNET
@@ -358,12 +367,6 @@ public class FileManager extends AbstractActivity implements View.OnClickListene
       allowedToAskForPermissions = false;
     }
 
-    // ArCoreApk.checkAvailability can need up to ~2 s on a cold start: never wait for
-    // it on the UI thread. Check in the background, then come back here.
-    if (!Compatibility.isArCoreAvailabilityKnown()) {
-      Compatibility.checkArCoreAvailabilityAsync(this, this::setupPermissions);
-      return;
-    }
     if (!checkArCoreInstalled())
       return;
 
@@ -377,7 +380,6 @@ public class FileManager extends AbstractActivity implements View.OnClickListene
       }
     };
     onPermissionSuccess = () -> {
-      requestNotificationPermissionOnce();
       if (Initializator.hasFileIntent()) {
         showProgress();
 
@@ -404,6 +406,9 @@ public class FileManager extends AbstractActivity implements View.OnClickListene
           });
         }).start();
       } else {
+        // only here: with a file intent the app goes straight to Main, which would
+        // hide the dialog while the "asked once" flag is already set
+        requestNotificationPermissionOnce();
         refreshUI();
       }
     };
