@@ -12,7 +12,7 @@ LOCAL_C_INCLUDES := \
                     $(PROJECT_ROOT)/third_party/delaunay/ \
                     $(PROJECT_ROOT)/third_party/glm/ \
                     $(PROJECT_ROOT)/third_party/libjpeg-turbo/include/ \
-                    $(PROJECT_ROOT)/third_party/libpng/include/ \
+                    $(PROJECT_ROOT)/third_party/libpng/ \
                     $(PROJECT_ROOT)/third_party/opencv/include/ \
                     $(PROJECT_ROOT)/common/
 

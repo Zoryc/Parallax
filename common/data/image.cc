@@ -1,21 +1,69 @@
+#include <cctype>
+#include <cstdio>
+#include <cstring>
+#include <mutex>
 #include <png.h>
 #include <turbojpeg.h>
 #include "data/image.h"
 
 #define JPEG_QUALITY 85
 
-FILE* temp;
-void png_read_file(png_structp, png_bytep data, png_size_t length)
-{
-    fread(data, length, 1, temp);
+// Image I/O is called from several threads (GL, reconstruction worker, Java
+// threads), so nothing here is global any more: every read/write opens its own
+// FILE* and TurboJPEG handle (review C9). Only the list of GL textures to delete
+// is shared, under a mutex.
+static std::mutex image_textureMutex;
+static std::vector<long> image_textureToDelete;
+
+namespace {
+    /** Reads a whole file; false (and logs) if it cannot be opened or read. */
+    bool ReadFile(const std::string& filename, std::vector<unsigned char>& output) {
+        FILE* file = fopen(filename.c_str(), "rb");
+        if (!file) {
+            LOGE("Unable to open %s", filename.c_str());
+            return false;
+        }
+        bool ok = fseek(file, 0, SEEK_END) == 0;
+        long size = ok ? ftell(file) : -1;
+        ok = ok && (size > 0) && (fseek(file, 0, SEEK_SET) == 0);
+        if (ok) {
+            output.resize((size_t) size);
+            ok = fread(output.data(), 1, (size_t) size, file) == (size_t) size;
+        }
+        fclose(file);
+        if (!ok)
+            LOGE("Unable to read %s", filename.c_str());
+        return ok;
+    }
+
+    /** Writes a buffer to a file; false (and logs) on any error. */
+    bool WriteFile(const std::string& filename, const unsigned char* data, size_t size) {
+        FILE* file = fopen(filename.c_str(), "wb");
+        if (!file) {
+            LOGE("Unable to create %s", filename.c_str());
+            return false;
+        }
+        bool ok = fwrite(data, 1, size, file) == size;
+        ok = (fclose(file) == 0) && ok;
+        if (!ok)
+            LOGE("Unable to write %s", filename.c_str());
+        return ok;
+    }
+
+    /** Lower-case extension of a file name without the dot ("jpeg" -> "jpg"). */
+    std::string Extension(const std::string& name) {
+        size_t dot = name.find_last_of('.');
+        size_t slash = name.find_last_of('/');
+        if ((dot == std::string::npos) || ((slash != std::string::npos) && (dot < slash)))
+            return std::string();
+        std::string ext = name.substr(dot + 1);
+        for (char& c : ext)
+            c = (char) tolower((unsigned char) c);
+        if (ext == "jpeg")
+            ext = "jpg";
+        return ext;
+    }
 }
-
-tjhandle jpegC = tjInitCompress();
-tjhandle jpegD = tjInitDecompress();
-unsigned char* srcPlanes[3] = {0, 0, 0};
-unsigned char* graySrcPlanes[3] = {0, 0, 0};
-
-std::vector<long> image_textureToDelete;
 
 namespace oc {
 
@@ -49,14 +97,24 @@ namespace oc {
         instances = 1;
         texture = -1;
 
+        data = nullptr;
+        width = 0;
+        height = 0;
+
+        bool ok = false;
         std::string ext = GetExtension();
         if (ext.compare("jpg") == 0)
-            ReadJPG(filename);
-        else if (ext.compare("png") == 0)
-            ReadPNG(filename);
-        else if (ext.compare("edg") == 0)
-            ReadPNG(filename);
-        else {
+            ok = ReadJPG(filename);
+        else if ((ext.compare("png") == 0) || (ext.compare("edg") == 0))
+            ok = ReadPNG(filename);
+        else
+            LOGE("Unsupported image type: %s", filename.c_str());
+
+        //missing, unreadable or unsupported image: 1x1 magenta placeholder
+        if (!ok) {
+            delete[] data;
+            width = 1;
+            height = 1;
             data = new unsigned char[4];
             data[0] = 255;
             data[1] = 0;
@@ -67,18 +125,6 @@ namespace oc {
 
     Image::~Image() {
         delete[] data;
-        if (srcPlanes[1])
-            delete srcPlanes[1];
-        if (srcPlanes[2])
-            delete srcPlanes[2];
-        srcPlanes[1] = 0;
-        srcPlanes[2] = 0;
-        if (graySrcPlanes[1])
-            delete graySrcPlanes[1];
-        if (graySrcPlanes[2])
-            delete graySrcPlanes[2];
-        graySrcPlanes[1] = 0;
-        graySrcPlanes[2] = 0;
     }
 
     unsigned char* Image::ExtractYUV(unsigned int s) {
@@ -436,16 +482,9 @@ namespace oc {
     }
 
     std::string Image::GetExtension() {
-        if (name.size() >= 4) {
-            std::string ext = name.substr(name.size() - 3, name.size() - 1);
-            for (unsigned int i = 0 ; i < ext.size(); i++) {
-                if ((ext[i] >= 'A') && (ext[i] <= 'A')) {
-                    ext[i] = ext[i] - 'A' + 'a';
-                }
-            }
-            return ext;
-        }
-        return std::string();
+        //was: only 'A' was lower-cased, so ".JPG"/".PNG" textures fell through to a
+        //placeholder with uninitialised width/height (review C4)
+        return Extension(name);
     }
 
     void Image::Turn() {
@@ -468,6 +507,7 @@ namespace oc {
     }
 
     void Image::UpdateTexture() {
+        std::lock_guard<std::mutex> lock(image_textureMutex);
         image_textureToDelete.push_back(texture);
         texture = -1;
     }
@@ -516,254 +556,138 @@ namespace oc {
         data = temp;
     }
 
-    void Image::Write(std::string filename) {
+    bool Image::Write(std::string filename) {
         LOGI("Writing %s", filename.c_str());
-        std::string ext = filename.substr(filename.size() - 3, filename.size() - 1);
+        std::string ext = Extension(filename);
         if (ext.compare("jpg") == 0)
-            WriteJPG(filename);
-        else if (ext.compare("png") == 0)
-            WritePNG(filename);
-        else if (ext.compare("edg") == 0)
-            WritePNG(filename);
+            return WriteJPG(filename);
+        if ((ext.compare("png") == 0) || (ext.compare("edg") == 0))
+            return WritePNG(filename);
+        LOGE("Unsupported image type: %s", filename.c_str());
+        return false;
+    }
+
+    bool Image::ReadJPG(std::string filename) {
+        std::vector<unsigned char> src;
+        if (!ReadFile(filename, src))
+            return false;
+
+        tjhandle jpeg = tjInitDecompress();
+        if (!jpeg) {
+            LOGE("tjInitDecompress failed");
+            return false;
+        }
+        int w = 0, h = 0, sub = 0;
+        bool ok = tjDecompressHeader2(jpeg, src.data(), src.size(), &w, &h, &sub) == 0;
+        ok = ok && (w > 0) && (h > 0) && (w <= 32768) && (h <= 32768);
+        if (ok) {
+            width = w;
+            height = h;
+            data = new unsigned char[(size_t) w * h * 4];
+            ok = tjDecompress2(jpeg, src.data(), src.size(), data, width, 0, height, TJPF_RGBA,
+                               TJFLAG_FASTDCT | TJFLAG_FASTUPSAMPLE | TJFLAG_BOTTOMUP) == 0;
+        }
+        if (!ok)
+            LOGE("Unable to decode %s: %s", filename.c_str(), tjGetErrorStr());
+        tjDestroy(jpeg);
+        return ok;
+    }
+
+    bool Image::ReadPNG(std::string filename) {
+        //libpng's simplified API converts every PNG type (palette, gray, gray+alpha,
+        //16-bit, tRNS) to 8-bit RGBA and handles setjmp internally. The old code
+        //indexed gray+alpha images past the end of the buffer, ignored setjmp and
+        //fopen errors, and read the palette with png_get_PLTE (review C4).
+        png_image image;
+        memset(&image, 0, sizeof(image));
+        image.version = PNG_IMAGE_VERSION;
+        if (!png_image_begin_read_from_file(&image, filename.c_str())) {
+            LOGE("Unable to read %s: %s", filename.c_str(), image.message);
+            return false;
+        }
+        if ((image.width == 0) || (image.height == 0) || (image.width > 32768) || (image.height > 32768)) {
+            LOGE("Unsupported PNG size %ux%u: %s", image.width, image.height, filename.c_str());
+            png_image_free(&image);
+            return false;
+        }
+        image.format = PNG_FORMAT_RGBA;
+        width = (int) image.width;
+        height = (int) image.height;
+        data = new unsigned char[PNG_IMAGE_SIZE(image)];
+        if (!png_image_finish_read(&image, nullptr, data, 0, nullptr)) {
+            LOGE("Unable to decode %s: %s", filename.c_str(), image.message);
+            png_image_free(&image);
+            return false;
+        }
+        return true;
+    }
+
+    bool Image::WriteJPG(std::string filename) {
+        tjhandle jpeg = tjInitCompress();
+        if (!jpeg) {
+            LOGE("tjInitCompress failed");
+            return false;
+        }
+        unsigned long size = 0;
+        unsigned char* dst = nullptr;
+        bool ok = tjCompress2(jpeg, data, width, 0, height, TJPF_RGBA, &dst, &size, TJSAMP_444,
+                              JPEG_QUALITY, TJFLAG_FASTDCT | TJFLAG_FASTUPSAMPLE | TJFLAG_BOTTOMUP) == 0;
+        if (ok)
+            ok = WriteFile(filename, dst, size);
         else
-            assert(false);
+            LOGE("Unable to encode %s: %s", filename.c_str(), tjGetErrorStr());
+        if (dst)
+            tjFree(dst);
+        tjDestroy(jpeg);
+        return ok;
     }
 
-    void Image::ReadJPG(std::string filename) {
-        //get file size
-        temp = fopen(filename.c_str(), "rb");
-        fseek(temp, 0, SEEK_END);
-        unsigned long size = (unsigned long) ftell(temp);
-        rewind(temp);
-
-        //read compressed data
-        unsigned char* src = new unsigned char[size];
-        fread(src, 1, size, temp);
-        fclose(temp);
-
-        //read header of compressed data
-        int sub;
-        tjDecompressHeader2(jpegD, src, size, &width, &height, &sub);
-        data = new unsigned char[width * height * 4];
-
-        //decompress data
-        tjDecompress2(jpegD, src, size, data, width, 0, height, TJPF_RGBA, TJFLAG_FASTDCT | TJFLAG_FASTUPSAMPLE | TJFLAG_BOTTOMUP);
-        delete[] src;
-    }
-
-    void Image::ReadPNG(std::string filename) {
-
-        /// init PNG library
-        temp = fopen(filename.c_str(), "r");
-        unsigned int sig_read = 0;
-        png_structp png_ptr = png_create_read_struct(PNG_LIBPNG_VER_STRING, NULL, NULL, NULL);
-        png_infop info_ptr = png_create_info_struct(png_ptr);
-        setjmp(png_jmpbuf(png_ptr));
-        png_set_read_fn(png_ptr, NULL, png_read_file);
-        png_set_sig_bytes(png_ptr, sig_read);
-        png_read_png(png_ptr, info_ptr, PNG_TRANSFORM_STRIP_16, NULL);
-        int bit_depth, color_type, interlace_type;
-        png_uint_32 w, h;
-        png_get_IHDR(png_ptr, info_ptr, &w, &h, &bit_depth, &color_type, &interlace_type, NULL, NULL);
-        width = (int) w;
-        height = (int) h;
-
-        /// load PNG
-        png_size_t row_bytes = png_get_rowbytes(png_ptr, info_ptr);
-        png_bytepp row_pointers = png_get_rows(png_ptr, info_ptr);
-        data = new unsigned char[4 * w * h];
-        switch (color_type) {
-            case PNG_COLOR_TYPE_RGBA:
-                for (int i = 0; i < h; i++)
-                    memcpy(data+(row_bytes * i), row_pointers[i], row_bytes);
-                break;
-            case PNG_COLOR_TYPE_RGB:
-                for (unsigned int i = 0; i < height; i++)
-                    for (unsigned int j = 0; j < w; j++) {
-                        data[4 * (i * w + j) + 0] = row_pointers[i][j * 3 + 0];
-                        data[4 * (i * w + j) + 1] = row_pointers[i][j * 3 + 1];
-                        data[4 * (i * w + j) + 2] = row_pointers[i][j * 3 + 2];
-                        data[4 * (i * w + j) + 3] = 255;
-                    }
-                break;
-            case PNG_COLOR_TYPE_PALETTE:
-                int num_palette;
-                png_colorp palette;
-                png_get_PLTE(png_ptr, info_ptr, &palette, &num_palette);
-                for (unsigned int i = 0; i < h; i++)
-                    for (unsigned int j = 0; j < row_bytes; j++) {
-                        data[4 * (i * row_bytes + j) + 0] = palette[row_pointers[i][j]].red;
-                        data[4 * (i * row_bytes + j) + 1] = palette[row_pointers[i][j]].green;
-                        data[4 * (i * row_bytes + j) + 2] = palette[row_pointers[i][j]].blue;
-                        data[4 * (i * row_bytes + j) + 3] = 255;
-                    }
-            break;
-            case PNG_COLOR_TYPE_GRAY:
-                for (unsigned int i = 0; i < height; i++)
-                    for (unsigned int j = 0; j < row_bytes; j++) {
-                        for (unsigned int k = 0; k < 3; k++)
-                            data[4 * (i * row_bytes + j) + k] = row_pointers[i][j];
-                        data[4 * (i * row_bytes + j) + 3] = 255;
-                    }
-                break;
-            case PNG_COLOR_MASK_ALPHA:
-                for (int i = 0; i < height; i++)
-                    for (unsigned int j = 0; j < row_bytes; j++) {
-                        for (unsigned int k = 0; k < 3; k++)
-                            data[4 * (i * row_bytes + j) + k] = 0;
-                        data[4 * (i * row_bytes + j) + 3] = row_pointers[i][j];
-                }
-                break;
-            default:
-                LOGE("Unsupported PNG type: %d", color_type);
-                assert(false);
-                break;
+    bool Image::WritePNG(std::string filename) {
+        png_image image;
+        memset(&image, 0, sizeof(image));
+        image.version = PNG_IMAGE_VERSION;
+        image.width = (png_uint_32) width;
+        image.height = (png_uint_32) height;
+        image.format = PNG_FORMAT_RGBA;
+        if (!png_image_write_to_file(&image, filename.c_str(), 0, data, 0, nullptr)) {
+            LOGE("Unable to write %s: %s", filename.c_str(), image.message);
+            return false;
         }
-        png_destroy_read_struct(&png_ptr, &info_ptr, NULL);
-        fclose(temp);
+        return true;
     }
 
-    void Image::WriteJPG(std::string filename) {
-        //compress data
-        long unsigned int size = 0;
-        unsigned char* dst = NULL;
-        tjCompress2(jpegC, data, width, 0, height, TJPF_RGBA, &dst, &size, TJSAMP_444, JPEG_QUALITY, TJFLAG_FASTDCT | TJFLAG_FASTUPSAMPLE | TJFLAG_BOTTOMUP);
+    bool Image::JPG2YUV(std::string filename, unsigned char* data, int width, int height) {
+        std::vector<unsigned char> src;
+        if (!ReadFile(filename, src))
+            return false;
 
-        //write data into file
-        temp = fopen(filename.c_str(), "wb");
-        fwrite(dst, 1, size, temp);
-        fclose(temp);
-        tjFree(dst);
-    }
-
-    void Image::WritePNG(std::string filename) {
-        // Open file for writing (binary mode)
-        temp = fopen(filename.c_str(), "wb");
-
-        // init PNG library
-        png_structp png_ptr = png_create_write_struct(PNG_LIBPNG_VER_STRING, NULL, NULL, NULL);
-        png_infop info_ptr = png_create_info_struct(png_ptr);
-        setjmp(png_jmpbuf(png_ptr));
-        png_init_io(png_ptr, temp);
-        png_set_IHDR(png_ptr, info_ptr, (png_uint_32) width, (png_uint_32) height,
-                     8, PNG_COLOR_TYPE_RGBA, PNG_INTERLACE_NONE,
-                     PNG_COMPRESSION_TYPE_BASE, PNG_FILTER_TYPE_BASE);
-        png_write_info(png_ptr, info_ptr);
-
-        // write image data
-        png_bytep row = (png_bytep) malloc(4 * width * sizeof(png_byte));
-        for (int y = 0; y < height; y++) {
-            for (int x = 0; x < width; x++) {
-                row[x * 4 + 0] = data[(y * width + x) * 4 + 0];
-                row[x * 4 + 1] = data[(y * width + x) * 4 + 1];
-                row[x * 4 + 2] = data[(y * width + x) * 4 + 2];
-                row[x * 4 + 3] = data[(y * width + x) * 4 + 3];
-            }
-            png_write_row(png_ptr, row);
+        tjhandle jpeg = tjInitDecompress();
+        if (!jpeg) {
+            LOGE("tjInitDecompress failed");
+            return false;
         }
-        png_write_end(png_ptr, NULL);
-
-        /// close all
-        if (temp != NULL) fclose(temp);
-        if (info_ptr != NULL) png_free_data(png_ptr, info_ptr, PNG_FREE_ALL, -1);
-        if (png_ptr != NULL) png_destroy_write_struct(&png_ptr, (png_infopp)NULL);
-        if (row != NULL) free(row);
-    }
-
-    void Image::JPG2YUV(std::string filename, unsigned char* data, int width, int height) {
-        //get file size
-        temp = fopen(filename.c_str(), "rb");
-        fseek(temp, 0, SEEK_END);
-        int size = (int) ftell(temp);
-        rewind(temp);
-
-        //read compressed data
-        unsigned char* src = new unsigned char[size];
-        fread(src, 1, (size_t) size, temp);
-        fclose(temp);
-
         //decompress data
+        bool ok = tjDecompressToYUV2(jpeg, src.data(), src.size(), data, width, 4, height,
+                                TJFLAG_FASTDCT | TJFLAG_FASTUPSAMPLE) == 0;
+        tjDestroy(jpeg);
+        if (!ok) {
+            LOGE("Unable to decode %s: %s", filename.c_str(), tjGetErrorStr());
+            return false;
+        }
         int offset, offset2, x;
-        tjDecompressToYUV2(jpegD, src, (unsigned long) size, data, width, 4, height, TJFLAG_FASTDCT | TJFLAG_FASTUPSAMPLE);
-        size = width * height;
-        for (unsigned int y = 0; y < height / 2; y++) {
+        int size = width * height;
+        for (int y = 0; y < height / 2; y++) {
             offset = size + y * width;
             offset2 = size + y * 2 * width;
             memcpy(data + offset, data + offset2, (size_t) width);
             for (x = 0; x < width; x += 2)
                 data[offset + x] = data[size + offset2 + x];
         }
-        delete[] src;
+        return true;
     }
-
-    void Image::YUV2JPG(unsigned char *data, int width, int height, std::string filename, bool gray) {
-        //compress data
-        long unsigned int size = (unsigned long) (width * height);
-        unsigned char* dst = NULL;
-        int strides[3];
-        strides[0] = width;
-        strides[1] = width;
-        strides[2] = width;
-        if (gray)
-        {
-            graySrcPlanes[0] = data;
-            if (!graySrcPlanes[1]) {
-                graySrcPlanes[1] = new unsigned char[size];
-                for (unsigned int i = 0; i < size; i++)
-                    graySrcPlanes[1][i] = 0;
-            }
-            if (!graySrcPlanes[2]) {
-                graySrcPlanes[2] = new unsigned char[size];
-                for (unsigned int i = 0; i < size; i++)
-                    graySrcPlanes[2][i] = 0;
-            }
-#ifdef ANDROID
-            tjCompressFromYUVPlanes(jpegC, graySrcPlanes, width, strides, height, TJ_GRAYSCALE, &dst, &size, JPEG_QUALITY, TJFLAG_FASTDCT | TJFLAG_FASTUPSAMPLE);
-#else
-            tjCompressFromYUVPlanes(jpegC, (const unsigned char**)graySrcPlanes, width, strides, height, TJ_GRAYSCALE, &dst, &size, JPEG_QUALITY, TJFLAG_FASTDCT | TJFLAG_FASTUPSAMPLE);
-#endif
-        } else {
-            srcPlanes[0] = data;
-            if (!srcPlanes[1])
-                srcPlanes[1] = new unsigned char[size];
-            if (!srcPlanes[2])
-                srcPlanes[2] = new unsigned char[size];
-            int len = 0;
-            int UV = height - 1;
-            for (int y = height / 2 - 1; y >= 0; y--) {
-                memcpy(srcPlanes[1] + width * UV, data + size + width * y, (size_t) width);
-                memcpy(srcPlanes[2] + width * UV, data + size + width * y, (size_t) width);
-                len = width * UV + width;
-                for (int x = width * UV; x < len; x += 2) {
-                    srcPlanes[1][x] = srcPlanes[1][x + 1];
-                    srcPlanes[2][x + 1] = srcPlanes[2][x];
-                }
-                UV--;
-                memcpy(srcPlanes[1] + width * UV, data + size + width * y, (size_t) width);
-                memcpy(srcPlanes[2] + width * UV, data + size + width * y, (size_t) width);
-                len = width * UV + width;
-                for (int x = width * UV; x < len; x += 2) {
-                    srcPlanes[1][x] = srcPlanes[1][x + 1];
-                    srcPlanes[2][x + 1] = srcPlanes[2][x];
-                }
-                UV--;
-            }
-#ifdef ANDROID
-            tjCompressFromYUVPlanes(jpegC, srcPlanes, width, strides, height, TJSAMP_444, &dst, &size, JPEG_QUALITY, TJFLAG_FASTDCT | TJFLAG_FASTUPSAMPLE);
-#else
-            tjCompressFromYUVPlanes(jpegC, (const unsigned char**)srcPlanes, width, strides, height, TJSAMP_444, &dst, &size, JPEG_QUALITY, TJFLAG_FASTDCT | TJFLAG_FASTUPSAMPLE);
-#endif
-        }
-
-        //write data into file
-        temp = fopen(filename.c_str(), "wb");
-        fwrite(dst, 1, size, temp);
-        fclose(temp);
-        tjFree(dst);
-    }
-
 
     std::vector<unsigned int> Image::TexturesToDelete() {
+        std::lock_guard<std::mutex> lock(image_textureMutex);
         std::vector<unsigned int> output;
         for (long & i : image_textureToDelete)
             output.push_back((const unsigned int &) i);

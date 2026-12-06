@@ -1,0 +1,26 @@
+libpng for 3DLiveScanner
+========================
+
+Version: 1.6.59 (released 2026-09-28)
+Source:  https://github.com/pnggroup/libpng, tag v1.6.59,
+         commit cd952f49f95bb27154ae77dbb103032d95f6e580
+Licence: PNG Reference Library License version 2 (LICENSE, unchanged)
+
+Files taken unmodified from that tag:
+- png*.c library sources and png.h, pngconf.h, pngdebug.h, pnginfo.h, pngpriv.h,
+  pngstruct.h;
+- pnglibconf.h = scripts/pnglibconf.h.prebuilt (the default configuration);
+- arm/arm_init.c, arm/filter_neon_intrinsics.c, arm/palette_neon_intrinsics.c;
+- LICENSE, README.
+
+Built from source by ndk-build (Android.mk), so the library follows the app's
+16 KB page-size link flags; no prebuilt binary is involved.
+
+This replaces libpng 1.6.15 (2014), which is affected by CVE-2015-8126 (overflow in
+png_get_PLTE / png_set_PLTE, fixed in 1.6.19/1.6.20) and later libpng CVEs. The only
+local change in the old copy was a PNG_ARM_NEON gate in pngpriv.h that kept the NEON
+code off because the arm/ sources were not built; they are built now.
+
+To update: copy the same files from a newer 1.6.x tag, copy
+scripts/pnglibconf.h.prebuilt to pnglibconf.h, and update this file.
+Check the version with: grep PNG_LIBPNG_VER_STRING third_party/libpng/png.h
