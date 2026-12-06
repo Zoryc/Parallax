@@ -208,7 +208,20 @@ public class Service extends android.app.Service
     e.putString(SERVICE_LINK, "");
     e.putString(SERVICE_ERROR, "");
     e.commit();
-    activity.runOnUiThread(() -> activity.startForegroundService(new Intent(activity, Service.class)));
+    activity.runOnUiThread(() -> {
+      try {
+        activity.startForegroundService(new Intent(activity, Service.class));
+      } catch (IllegalStateException notAllowed) {
+        // ForegroundServiceStartNotAllowedException (Android 12+, a subclass) when the
+        // app is already in the background, e.g. Home pressed during the save flow. Run
+        // the job anyway, without the service (as before step 3); finish() and reset()
+        // work without a service instance.
+        Log.e(TAG, "Foreground service not allowed, running the job without it", notAllowed);
+        setMessage(""); // getMessage() == null would make FileManager say "failed"
+        Runnable job = action;
+        new Thread(job::run, "service-job").start();
+      }
+    });
   }
 
   public static synchronized String getLink(Context context)
@@ -223,7 +236,7 @@ public class Service extends android.app.Service
     SharedPreferences pref = PreferenceManager.getDefaultSharedPreferences(context);
     String error = pref.getString(SERVICE_ERROR, "");
     if (!error.isEmpty())
-      pref.edit().putString(SERVICE_ERROR, "").commit();
+      pref.edit().putString(SERVICE_ERROR, "").apply();
     return error;
   }
 

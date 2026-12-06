@@ -587,6 +587,7 @@ namespace oc {
             ok = tjDecompress2(jpeg, src.data(), src.size(), data, width, 0, height, TJPF_RGBA,
                                TJFLAG_FASTDCT | TJFLAG_FASTUPSAMPLE | TJFLAG_BOTTOMUP) == 0;
         }
+        //tjGetErrorStr is one buffer for the whole process: read it before tjDestroy
         if (!ok)
             LOGE("Unable to decode %s: %s", filename.c_str(), tjGetErrorStr());
         tjDestroy(jpeg);
@@ -611,6 +612,9 @@ namespace oc {
             return false;
         }
         image.format = PNG_FORMAT_RGBA;
+        //16-bit files: reduce to 8 bits with the sRGB curve, as the old
+        //PNG_TRANSFORM_STRIP_16 read did (without it they come out brighter)
+        image.flags |= PNG_IMAGE_FLAG_16BIT_sRGB;
         width = (int) image.width;
         height = (int) image.height;
         data = new unsigned char[PNG_IMAGE_SIZE(image)];
@@ -669,11 +673,11 @@ namespace oc {
         //decompress data
         bool ok = tjDecompressToYUV2(jpeg, src.data(), src.size(), data, width, 4, height,
                                 TJFLAG_FASTDCT | TJFLAG_FASTUPSAMPLE) == 0;
-        tjDestroy(jpeg);
-        if (!ok) {
+        if (!ok)
             LOGE("Unable to decode %s: %s", filename.c_str(), tjGetErrorStr());
+        tjDestroy(jpeg);
+        if (!ok)
             return false;
-        }
         int offset, offset2, x;
         int size = width * height;
         for (int y = 0; y < height / 2; y++) {
