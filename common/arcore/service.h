@@ -46,6 +46,11 @@ namespace oc {
 
         Image* GetDepthmap();
 
+        DepthTelemetry GetDepthTelemetry();
+
+        // Time of the current AR frame in seconds (ArFrame_getTimestamp on ARCore).
+        double GetTimestamp();
+
         Image* GetImage(ARCoreCamera::Effect effect = ARCoreCamera::NONE);
 
         Mode GetMode();
@@ -77,6 +82,8 @@ namespace oc {
         void SetOffset(float offset);
 
         void SetResolution(float res);
+
+        void SetDepthRange(float min_depth, float max_depth);
 
     private:
         ARCore* google;

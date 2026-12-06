@@ -122,6 +122,18 @@ namespace oc {
     }
 
     Image *ARCoreService::GetImage(ARCoreCamera::Effect effect) {
+        // ARCore scans: when this frame will be fused (fresh raw depth), take the
+        // colour from the full-resolution CPU camera image (R1). Frames that will not
+        // be fused only need a cheap preview-size copy from the GPU, which app.cc keeps
+        // as "last frame" for the optional pose correction.
+        if ((effect == ARCoreCamera::NONE) && (mode_ < HUAWEI_SFM) && !IsFaceMode()) {
+            if (google->IsDepthFresh()) {
+                Image* output = google->GetCameraImage(1008);
+                if (output)
+                    return output;
+            }
+        }
+
         int w = renderer->rWidth;
         int h = renderer->rHeight;
         if ((effect == ARCoreCamera::Effect::DEPTH) || (effect == ARCoreCamera::Effect::EDGES)) {
@@ -254,6 +266,23 @@ namespace oc {
             huawei->SetResolution(res);
         else
             google->SetResolution(res);
+    }
+
+    DepthTelemetry ARCoreService::GetDepthTelemetry() {
+        if (mode_ < HUAWEI_SFM)
+            return google->GetDepthTelemetry();
+        return DepthTelemetry();
+    }
+
+    double ARCoreService::GetTimestamp() {
+        if (mode_ < HUAWEI_SFM)
+            return google->GetTimestamp();
+        return double(clock()) / CLOCKS_PER_SEC;
+    }
+
+    void ARCoreService::SetDepthRange(float min_depth, float max_depth) {
+        if (mode_ < HUAWEI_SFM)
+            google->SetDepthRange(min_depth, max_depth);
     }
 
     Image *ARCoreService::GetDepthmap() {
