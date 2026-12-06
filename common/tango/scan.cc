@@ -1,4 +1,5 @@
 #include "tango/scan.h"
+#include "thread/errors.h"
 
 #include <ctime>
 
@@ -27,8 +28,11 @@ namespace oc {
     }
 
     void TangoScan::ClearContext() {
-        Tango3DR_clear(context);
-        Tango3DR_ReconstructionContext_destroy(context);
+        if (context != nullptr) {
+            Tango3DR_clear(context);
+            Tango3DR_ReconstructionContext_destroy(context);
+            context = nullptr;
+        }
         Setup3DR(res_, dmin_, dmax_, noise_, clearing_);
         lastMerged.clear();
     }
@@ -38,7 +42,7 @@ namespace oc {
         for (std::pair<GridIndex, Tango3DR_Mesh*> p : meshes) {
             ret = Tango3DR_Mesh_destroy(p.second);
             if (ret != TANGO_3DR_SUCCESS)
-                exit(EXIT_SUCCESS);
+                Errors::Report("Tango3DR_Mesh_destroy", ret);
             delete p.second;
         }
         meshes.clear();
@@ -68,7 +72,7 @@ namespace oc {
             if (meshes.find(gi) != meshes.end()) {
                 ret = Tango3DR_Mesh_destroy(meshes[gi]);
                 if (ret != TANGO_3DR_SUCCESS)
-                    exit(EXIT_SUCCESS);
+                    Errors::Report("Tango3DR_Mesh_destroy", ret);
                 delete meshes[gi];
                 meshes.erase(gi);
             }
@@ -110,7 +114,7 @@ namespace oc {
             if (meshes.find(p.first) != meshes.end()) {
                 ret = Tango3DR_Mesh_destroy(meshes[p.first]);
                 if (ret != TANGO_3DR_SUCCESS)
-                    exit(EXIT_SUCCESS);
+                    Errors::Report("Tango3DR_Mesh_destroy", ret);
                 delete meshes[p.first];
             }
             meshes[p.first] = p.second;
@@ -123,7 +127,7 @@ namespace oc {
             if (meshes.find(p.first) != meshes.end()) {
                 ret = Tango3DR_Mesh_destroy(meshes[p.first]);
                 if (ret != TANGO_3DR_SUCCESS)
-                    exit(EXIT_SUCCESS);
+                    Errors::Report("Tango3DR_Mesh_destroy", ret);
                 delete meshes[p.first];
             }
             meshes[p.first] = p.second;
@@ -135,42 +139,49 @@ namespace oc {
         for (std::pair<GridIndex, Tango3DR_Mesh*> p : meshes) {
             ret = Tango3DR_Mesh_destroy(p.second);
             if (ret != TANGO_3DR_SUCCESS)
-                exit(EXIT_SUCCESS);
+                Errors::Report("Tango3DR_Mesh_destroy", ret);
             delete p.second;
         }
         meshes.clear();
-        Tango3DR_clear(context);
-        Tango3DR_ReconstructionContext_destroy(context);
+        if (context != nullptr) {
+            Tango3DR_clear(context);
+            Tango3DR_ReconstructionContext_destroy(context);
+            context = nullptr;
+        }
         Setup3DR(res, dmin, dmax, noise, clearing);
         lastMerged.clear();
     }
 
-    void TangoScan::Setup3DR(double res, double dmin, double dmax, int noise, bool clearing) {
+    bool TangoScan::Setup3DR(double res, double dmin, double dmax, int noise, bool clearing) {
+        //remember the parameters first, so a later ClearContext can retry
+        res_ = res;
+        dmin_ = dmin;
+        dmax_ = dmax;
+        noise_ = noise;
+        clearing_ = clearing;
+        context = nullptr;
+
         Tango3DR_Config t3dr_config = Tango3DR_Config_create(TANGO_3DR_CONFIG_RECONSTRUCTION);
-        Tango3DR_Status t3dr_err;
-        t3dr_err = Tango3DR_Config_setDouble(t3dr_config, "resolution", res);
-        if (t3dr_err != TANGO_3DR_SUCCESS)
-            exit(EXIT_SUCCESS);
-
-        t3dr_err = Tango3DR_Config_setDouble(t3dr_config, "min_depth", dmin);
-        if (t3dr_err != TANGO_3DR_SUCCESS)
-            exit(EXIT_SUCCESS);
-
-        t3dr_err = Tango3DR_Config_setDouble(t3dr_config, "max_depth", dmax);
-        if (t3dr_err != TANGO_3DR_SUCCESS)
-            exit(EXIT_SUCCESS);
-
-        t3dr_err = Tango3DR_Config_setBool(t3dr_config, "generate_color", true);
-        if (t3dr_err != TANGO_3DR_SUCCESS)
-            exit(EXIT_SUCCESS);
-
-        t3dr_err = Tango3DR_Config_setBool(t3dr_config, "use_space_clearing", clearing);
-        if (t3dr_err != TANGO_3DR_SUCCESS)
-            exit(EXIT_SUCCESS);
-
-        t3dr_err = Tango3DR_Config_setBool(t3dr_config, "use_parallel_integration", true);
-        if (t3dr_err != TANGO_3DR_SUCCESS)
-            exit(EXIT_SUCCESS);
+        if (t3dr_config == nullptr) {
+            Errors::Report("Tango3DR_Config_create", 0);
+            return false;
+        }
+        struct { const char* name; Tango3DR_Status status; } steps[] = {
+            {"resolution", Tango3DR_Config_setDouble(t3dr_config, "resolution", res)},
+            {"min_depth", Tango3DR_Config_setDouble(t3dr_config, "min_depth", dmin)},
+            {"max_depth", Tango3DR_Config_setDouble(t3dr_config, "max_depth", dmax)},
+            {"generate_color", Tango3DR_Config_setBool(t3dr_config, "generate_color", true)},
+            {"use_space_clearing", Tango3DR_Config_setBool(t3dr_config, "use_space_clearing", clearing)},
+            {"use_parallel_integration", Tango3DR_Config_setBool(t3dr_config, "use_parallel_integration", true)},
+        };
+        for (auto& step : steps) {
+            if (step.status != TANGO_3DR_SUCCESS) {
+                LOGE("Tango3DR_Config %s failed", step.name);
+                Errors::Report("Tango3DR_Config", step.status);
+                Tango3DR_Config_destroy(t3dr_config);
+                return false;
+            }
+        }
 
         Tango3DR_Config_setInt32(t3dr_config, "min_num_vertices", noise);
 #ifdef TANGO
@@ -178,20 +189,17 @@ namespace oc {
 #endif
 
         context = Tango3DR_ReconstructionContext_create(t3dr_config);
-        if (context == nullptr)
-            exit(EXIT_SUCCESS);
         Tango3DR_Config_destroy(t3dr_config);
+        if (context == nullptr) {
+            Errors::Report("Tango3DR_ReconstructionContext_create", 0);
+            return false;
+        }
 
 #ifdef TANGO
         Tango3DR_ReconstructionContext_setColorCalibration(context, &camera);
         Tango3DR_ReconstructionContext_setDepthCalibration(context, &depth);
 #endif
-
-        res_ = res;
-        dmin_ = dmin;
-        dmax_ = dmax;
-        noise_ = noise;
-        clearing_ = clearing;
+        return true;
     }
 
     bool TangoScan::Update(Retango* depth, double timestamp, Tango3DR_Pose *t3dr_depth_pose,
@@ -200,9 +208,14 @@ namespace oc {
         Tango3DR_Status ret;
         added.clear();
         Tango3DR_GridIndexArray t3dr_updated;
+        if (context == nullptr) {
+            delete[] t3dr_image->data;
+            return false;
+        }
         Tango3DR_PointCloud* pcl = depth->PCL(timestamp);
         ret = Tango3DR_updateFromPointCloud(context, pcl, t3dr_depth_pose, t3dr_image, t3dr_image_pose, &t3dr_updated);
         Tango3DR_PointCloud_destroy(pcl);
+        delete pcl; //the struct comes from new in Retango::PCL
         delete[] t3dr_image->data;
         if (ret != TANGO_3DR_SUCCESS) {
             return false;
@@ -217,8 +230,12 @@ namespace oc {
 
             pair.second = new Tango3DR_Mesh();
             ret = Tango3DR_extractMeshSegment(context, t3dr_updated.indices[it], pair.second);
-            if (ret != TANGO_3DR_SUCCESS)
-                exit(EXIT_SUCCESS);
+            if (ret != TANGO_3DR_SUCCESS) {
+                //skip this block; the next update of it extracts it again
+                Errors::Report("Tango3DR_extractMeshSegment", ret);
+                delete pair.second;
+                continue;
+            }
             added.push_back(pair);
         }
         Tango3DR_GridIndexArray_destroy(&t3dr_updated);

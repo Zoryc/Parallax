@@ -79,6 +79,9 @@ public class JNI
   // Get system event
   private static native byte[] getEvent();
 
+  // Last native error ("ERROR <call> (<code>)") and clears it; empty if there was none
+  private static native byte[] takeErrorBytes();
+
   // Scan size
   public static native int getScanSize();
 
@@ -118,9 +121,20 @@ public class JNI
   // Indicate that the motion tracking jumped
   public static native boolean didARjump();
 
+  /**
+   * The last error the native code reported instead of exiting (Tango3DR failures and
+   * the like), or "" if there was none. Reading it clears it.
+   */
+  public static String takeError()
+  {
+    byte[] error = takeErrorBytes();
+    return error == null ? "" : new String(error);
+  }
+
   public static String getEvent(Resources r)
   {
-    String event = new String(getEvent());
+    byte[] bytes = getEvent();
+    String event = bytes == null ? "" : new String(bytes);
     event = event.replace("ANALYSE", r.getString(R.string.event_analyse));
     event = event.replace("FEW_FEATURES", r.getString(R.string.event_features));
     event = event.replace("CONVERT", r.getString(R.string.event_convert));

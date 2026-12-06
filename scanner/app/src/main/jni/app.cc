@@ -139,7 +139,7 @@ namespace oc {
                 pos = reconstruction.scene.renderer->camera.position;
 
                 float maxDiff = 25;
-                if (reconstruction.binder_mutex_.try_lock()) {
+                if (reconstruction.binder_.TryAcquire()) {
                     glm::mat4 lastMatrix = reconstruction.frame_calibration * reconstruction.frame_viewmat;
                     Image* lastFrame = 0;
                     if (reconstruction.frame_image) {
@@ -157,7 +157,7 @@ namespace oc {
 
                         if ((reconstruction.frame_timestamp > 10) && reconstruction.scene.static_meshes_.empty()) {
                             reconstruction.start = clock();
-                            reconstruction.binder_mutex_.unlock();
+                            reconstruction.binder_.Release();
                         } else if (ar->GetPoseDiff() < maxDiff) {
                             if (reconstruction.t3dr_is_running_) {
                                 reconstruction.event_mutex_.lock();
@@ -176,7 +176,7 @@ namespace oc {
                                 }
 
                                 if (reconstruction.frame_points.empty()) {
-                                    reconstruction.binder_mutex_.unlock();
+                                    reconstruction.binder_.Release();
                                 } else if (reconstruction.pose_correction && lastFrame) {
 
                                     //create requested image for pose correction
@@ -245,10 +245,10 @@ namespace oc {
                                 sprintf(reconstruction.pose_feedback, "MT_JUMP");
                                 reconstruction.event_mutex_.unlock();
                             }
-                            reconstruction.binder_mutex_.unlock();
+                            reconstruction.binder_.Release();
                         }
                     } else {
-                        reconstruction.binder_mutex_.unlock();
+                        reconstruction.binder_.Release();
                     }
 
                     if (lastFrame) {
@@ -353,7 +353,7 @@ namespace oc {
         GLSL::CurrentShader()->UniformFloat("u_uniformBegin", limit - step - step);
         GLSL::CurrentShader()->UniformFloat("u_uniformFactor", 1.0f / step);
         GLSL::CurrentShader()->UniformVec3("u_uniformCamera", pos.x, pos.y, pos.z);
-        for (std::pair<GridIndex, Tango3DR_Mesh*> s : reconstruction.scan.Data()) {
+        for (const std::pair<const GridIndex, Tango3DR_Mesh*>& s : reconstruction.scan.Data()) {
             bool ok = true;
             for (int i = 0; i < 3; i++) {
                 if (abs(pos[i] - s.first.indices[i] * step) > limit) {
@@ -372,13 +372,13 @@ namespace oc {
     }
 
     void App::OnToggleButtonClicked(bool t3dr_is_running) {
-        reconstruction.binder_mutex_.lock();
+        reconstruction.binder_.Acquire();
         reconstruction.t3dr_is_running_ = t3dr_is_running;
-        reconstruction.binder_mutex_.unlock();
+        reconstruction.binder_.Release();
     }
 
     void App::OnClearButtonClicked() {
-        reconstruction.binder_mutex_.lock();
+        reconstruction.binder_.Acquire();
         reconstruction.render_mutex_.lock();
         if (ar) ar->Clear();
         reconstruction.frame_index = 0;
@@ -394,7 +394,7 @@ namespace oc {
         reconstruction.event_mutex_.unlock();
 
         reconstruction.render_mutex_.unlock();
-        reconstruction.binder_mutex_.unlock();
+        reconstruction.binder_.Release();
     }
 
     void App::OnUndoButtonClicked(bool fromUser, bool texturize) {
@@ -413,7 +413,7 @@ namespace oc {
     }
 
     void App::Extract(std::string path, int mode) {
-        reconstruction.binder_mutex_.lock();
+        reconstruction.binder_.Acquire();
         reconstruction.render_mutex_.lock();
         if (mode == -100) {
             ExporterFloorplan floorplan;
@@ -444,7 +444,7 @@ namespace oc {
             File3d(path, true).WriteModel(mesh);
         }
         reconstruction.render_mutex_.unlock();
-        reconstruction.binder_mutex_.unlock();
+        reconstruction.binder_.Release();
     }
 
     std::string App::GetEvent() {
@@ -458,7 +458,7 @@ namespace oc {
     }
 
     bool App::Load(std::string filename) {
-        reconstruction.binder_mutex_.lock();
+        reconstruction.binder_.Acquire();
         reconstruction.render_mutex_.lock();
 
         File3d io(filename, false);
@@ -492,20 +492,20 @@ namespace oc {
         lowest = min.y;
         LOGI("Loaded model with %d vertices", count);
         reconstruction.render_mutex_.unlock();
-        reconstruction.binder_mutex_.unlock();
+        reconstruction.binder_.Release();
         return count > 0;
     }
 
     void App::Optimize(std::string filename) {
-        reconstruction.binder_mutex_.lock();
+        reconstruction.binder_.Acquire();
         reconstruction.render_mutex_.lock();
         Optimizer().Process(filename);
         reconstruction.render_mutex_.unlock();
-        reconstruction.binder_mutex_.unlock();
+        reconstruction.binder_.Release();
     }
 
     bool App::Save(std::string filename) {
-        reconstruction.binder_mutex_.lock();
+        reconstruction.binder_.Acquire();
         reconstruction.render_mutex_.lock();
         int count = 0;
         if (ar && ar->IsFaceMode()) {
@@ -548,12 +548,12 @@ namespace oc {
             }
         }
         reconstruction.render_mutex_.unlock();
-        reconstruction.binder_mutex_.unlock();
+        reconstruction.binder_.Release();
         return count != 0;
     }
 
     void App::SaveWithTextures(std::string filename) {
-        reconstruction.binder_mutex_.lock();
+        reconstruction.binder_.Acquire();
         reconstruction.render_mutex_.lock();
         reconstruction.lost = false;
         int index = 0;
@@ -579,17 +579,17 @@ namespace oc {
             if (m.imageOwner)
                 m.image->SetName(names[index++]);
         reconstruction.render_mutex_.unlock();
-        reconstruction.binder_mutex_.unlock();
+        reconstruction.binder_.Release();
     }
 
     void App::SetTextureParams(int detail, int res, int count) {
-        reconstruction.binder_mutex_.lock();
+        reconstruction.binder_.Acquire();
         reconstruction.texturize.SetTextureParams(detail, res, count);
-        reconstruction.binder_mutex_.unlock();
+        reconstruction.binder_.Release();
     }
 
     void App::Texturize(std::string input, std::string output, bool poisson, bool twoPass) {
-        reconstruction.binder_mutex_.lock();
+        reconstruction.binder_.Acquire();
         reconstruction.render_mutex_.lock();
         reconstruction.lost = false;
         reconstruction.scan.Clear();
@@ -669,22 +669,22 @@ namespace oc {
         fclose(file);
 
         reconstruction.render_mutex_.unlock();
-        reconstruction.binder_mutex_.unlock();
+        reconstruction.binder_.Release();
     }
 
     float App::GetDistance(float x1, float y1, float x2, float y2) {
-        reconstruction.binder_mutex_.lock();
+        reconstruction.binder_.Acquire();
         reconstruction.render_mutex_.lock();
         glm::mat4 matrix = reconstruction.scene.renderer->camera.projection * reconstruction.scene.renderer->camera.GetView();
         glm::vec3 a = selector.Transform(reconstruction.scene.static_meshes_, matrix, x1, y1);
         glm::vec3 b = selector.Transform(reconstruction.scene.static_meshes_, matrix, x2, y2);
         reconstruction.render_mutex_.unlock();
-        reconstruction.binder_mutex_.unlock();
+        reconstruction.binder_.Release();
         return glm::length(a - b);
     }
 
     float App::GetFloorLevel(float x, float y, float z) {
-        reconstruction.binder_mutex_.lock();
+        reconstruction.binder_.Acquire();
         reconstruction.render_mutex_.lock();
         float output = INT_MAX;
         glm::vec3 p = glm::vec3(x, z, y);
@@ -698,7 +698,7 @@ namespace oc {
         if (output > INT_MAX - 1000)
             output = INT_MIN;
         reconstruction.render_mutex_.unlock();
-        reconstruction.binder_mutex_.unlock();
+        reconstruction.binder_.Release();
         return output;
     }
 
@@ -839,9 +839,7 @@ namespace oc {
     }
 
     bool App::DidARJump() {
-        bool output = reconstruction.jumped;
-        reconstruction.jumped = false;
-        return output;
+        return reconstruction.jumped.exchange(false);
     }
 
     float App::GetView(int axis) {
@@ -868,13 +866,17 @@ namespace oc {
 
 std::string jbyteArray2string(JNIEnv* env, jbyteArray data)
 {
-    jbyte *jch = env->GetByteArrayElements( data, 0 );
-    int size = env->GetArrayLength( data );
     std::string output;
-    for( int i = 0; i < size; i++ )
-        output.push_back( (unsigned char)jch[i] );
+    if (data == nullptr)
+        return output;
+    jbyte *jch = env->GetByteArrayElements( data, 0 );
+    if (jch == nullptr)
+        return output;
+    int size = env->GetArrayLength( data );
+    output.assign(reinterpret_cast<const char*>(jch), size);
 
-    env->ReleaseByteArrayElements(data,jch,0);
+    // JNI_ABORT: the buffer was only read, do not copy it back
+    env->ReleaseByteArrayElements(data, jch, JNI_ABORT);
 
     return output;
 }
@@ -1052,7 +1054,17 @@ Java_com_lvonasek_arcore3dscanner_main_JNI_getEvent(JNIEnv* env, jclass) {
   int byteCount = (int) message.length();
   const jbyte* pNativeMessage = reinterpret_cast<const jbyte*>(message.c_str());
   jbyteArray bytes = env->NewByteArray(byteCount);
+  if (bytes == nullptr) return nullptr;
   env->SetByteArrayRegion(bytes, 0, byteCount, pNativeMessage);
+  return bytes;
+}
+
+JNIEXPORT jbyteArray JNICALL
+Java_com_lvonasek_arcore3dscanner_main_JNI_takeErrorBytes(JNIEnv* env, jclass) {
+  std::string message = oc::Errors::Take();
+  jbyteArray bytes = env->NewByteArray((jsize) message.length());
+  if (bytes == nullptr) return nullptr;
+  env->SetByteArrayRegion(bytes, 0, (jsize) message.length(), reinterpret_cast<const jbyte*>(message.c_str()));
   return bytes;
 }
 
