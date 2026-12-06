@@ -1516,7 +1516,7 @@ namespace oc {
         } else if ((angular_speed > 15.0f) && (linear_speed < 0.04f)) {
             candidate = HINT_TURNING;
         } else if (useDepth && (frame_timestamp_ns - tracking_since_ns_ > 3000000000LL) &&
-                   ((fresh_rate < 3.0f) || (depth_coverage < 0.10f))) {
+                   ((fresh_rate < 2.0f) || (depth_coverage < 0.10f))) {
             candidate = HINT_LITTLE_DEPTH;
         }
 
