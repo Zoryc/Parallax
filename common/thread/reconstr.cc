@@ -1,3 +1,5 @@
+#include <android/log.h>
+#include <time.h>
 #include <sstream>
 #include <unistd.h>
 
@@ -155,12 +157,24 @@ namespace oc {
             return;
         }
 
+        //per-stage timing of one fused frame (logcat tag 3DScanJob): what limits the fusion rate
+        struct timespec job_t0;
+        clock_gettime(CLOCK_MONOTONIC, &job_t0);
+        double job_ms[8] = {0};
+        int job_stage = 0;
+        auto job_mark = [&]() {
+            struct timespec t;
+            clock_gettime(CLOCK_MONOTONIC, &t);
+            job_ms[job_stage++] = (t.tv_sec - job_t0.tv_sec) * 1e3 + (t.tv_nsec - job_t0.tv_nsec) * 1e-6;
+        };
+
         //scoped locks: RunJob catches exceptions, and a hand-locked render_mutex_ would
         //then stay locked and hang the GL thread in OnDrawFrame
         {
             std::lock_guard<std::mutex> render_lock(g_reconstruction->render_mutex_);
             g_reconstruction->depth.ADD(g_reconstruction->frame_points, g_reconstruction->frame_pose[COLOR_CAMERA], g_reconstruction->frame_image);
         }
+        job_mark(); //0: Retango ADD
 
         //get data in Tango3DR format
         Tango3DR_ImageBuffer t3dr_image;
@@ -170,6 +184,7 @@ namespace oc {
         t3dr_image.timestamp = g_reconstruction->frame_timestamp;
         t3dr_image.format = TANGO_3DR_HAL_PIXEL_FORMAT_YCrCb_420_SP;
         t3dr_image.data = g_reconstruction->frame_image->ExtractYUVDownscaled(scale);
+        job_mark(); //1: YUV for Tango3DR
         Tango3DR_Pose image_pose = g_reconstruction->texturize.Extract3DRPose(g_reconstruction->frame_pose[COLOR_CAMERA]);
         g_reconstruction->frame_pose[OPENGL_CAMERA] = g_reconstruction->frame_viewmat;
 
@@ -178,12 +193,14 @@ namespace oc {
                 &image_pose, &t3dr_image, &image_pose, g_reconstruction->holes_filling)) {
             return;
         }
+        job_mark(); //2: Tango3DR update
 
         //confirm that frame is in dataset
         camera = g_reconstruction->GetCalibration(1);
         g_reconstruction->dataset->WriteDistortion(g_reconstruction->frame_distortion);
         g_reconstruction->texturize.Add(g_reconstruction->frame_image, g_reconstruction->frame_timestamp,
                                         &camera, g_reconstruction->frame_pose, g_reconstruction->dataset);
+        job_mark(); //3: texture frame (JPEG, sharpness, pose files)
 
         //process reconstructed geometry
         int index = g_reconstruction->texturize.GetLatestIndex(g_reconstruction->dataset);
@@ -193,17 +210,26 @@ namespace oc {
             g_reconstruction->scan.Merge();
             g_reconstruction->frame_index = index;
         }
+        job_mark(); //4: preview + merge
 
         //save point cloud into dataset
         Tango3DR_PointCloud* pcl = g_reconstruction->depth.PCL(g_reconstruction->frame_timestamp);
         g_reconstruction->dataset->WritePointCloud(index, *pcl);
         Tango3DR_PointCloud_destroy(pcl);
         delete pcl; //the struct comes from new in Retango::PCL
+        job_mark(); //5: point cloud file
 
         //postprocess pointcloud
         g_reconstruction->depth.RES(g_reconstruction->scan.Resolution());
         if (g_reconstruction->frame_sparse) g_reconstruction->depth.UPD(g_reconstruction->frame_image, g_reconstruction->frame_pose[COLOR_CAMERA], true);
         if (g_reconstruction->holes_filling) g_reconstruction->depth.ADD(g_reconstruction->scan.Components(), g_reconstruction->frame_pose[COLOR_CAMERA], false);
+        job_mark(); //6: post-process
+        __android_log_print(ANDROID_LOG_INFO, "3DScanJob",
+                            "frame %d: %d points, total %.0f ms = retango %.0f, yuv %.0f, tango3dr %.0f, "
+                            "texture frame %.0f, merge %.0f, pcl %.0f, post %.0f",
+                            index, (int)g_reconstruction->frame_points.size(), job_ms[6], job_ms[0],
+                            job_ms[1] - job_ms[0], job_ms[2] - job_ms[1], job_ms[3] - job_ms[2],
+                            job_ms[4] - job_ms[3], job_ms[5] - job_ms[4], job_ms[6] - job_ms[5]);
 
         //photo mode
         if (g_reconstruction->photo_mode) {
