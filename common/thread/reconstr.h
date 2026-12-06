@@ -62,7 +62,7 @@ namespace oc {
         FrameToken binder_;
         std::mutex render_mutex_;
         std::mutex event_mutex_;
-        // One persistent reconstruction thread, at most one frame job at a time.
+        // One persistent reconstruction thread; binder_ keeps it to one frame job at a time.
         // Never deleted (see Worker).
         Worker* worker_;
         //frame data

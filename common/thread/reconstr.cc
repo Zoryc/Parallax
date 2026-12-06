@@ -211,7 +211,10 @@ namespace oc {
 
     Reconstruction::Reconstruction() {
         dataset = nullptr;
-        worker_ = new Worker("3dr-worker", 1);
+        // Capacity 2, not 1: a job gives binder_ back just before it returns, so the GL
+        // thread can post the next frame while the worker still counts the old job as
+        // running. binder_ still allows only one frame in flight.
+        worker_ = new Worker("3dr-worker", 2);
         jumped = false;
         paused = true;
         tracked = false;
@@ -438,7 +441,7 @@ namespace oc {
     }
 
     void Reconstruction::Start(ReconstructionThread thread) {
-        // binder_ is taken, so the worker is idle and the queue (capacity 1) is free.
+        // binder_ is taken, so no other frame job is queued or will start.
         // If the job cannot be queued the frame is dropped and the token given back.
         if (!worker_->Post([this, thread] { RunJob(thread); })) {
             binder_.Release();
