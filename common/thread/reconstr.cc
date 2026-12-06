@@ -155,9 +155,12 @@ namespace oc {
             return;
         }
 
-        g_reconstruction->render_mutex_.lock();
-        g_reconstruction->depth.ADD(g_reconstruction->frame_points, g_reconstruction->frame_pose[COLOR_CAMERA], g_reconstruction->frame_image);
-        g_reconstruction->render_mutex_.unlock();
+        //scoped locks: RunJob catches exceptions, and a hand-locked render_mutex_ would
+        //then stay locked and hang the GL thread in OnDrawFrame
+        {
+            std::lock_guard<std::mutex> render_lock(g_reconstruction->render_mutex_);
+            g_reconstruction->depth.ADD(g_reconstruction->frame_points, g_reconstruction->frame_pose[COLOR_CAMERA], g_reconstruction->frame_image);
+        }
 
         //get data in Tango3DR format
         Tango3DR_ImageBuffer t3dr_image;
@@ -185,10 +188,11 @@ namespace oc {
         //process reconstructed geometry
         int index = g_reconstruction->texturize.GetLatestIndex(g_reconstruction->dataset);
         g_reconstruction->dataset->WritePreview(index, g_reconstruction->scan.Added());
-        g_reconstruction->render_mutex_.lock();
-        g_reconstruction->scan.Merge();
-        g_reconstruction->frame_index = index;
-        g_reconstruction->render_mutex_.unlock();
+        {
+            std::lock_guard<std::mutex> render_lock(g_reconstruction->render_mutex_);
+            g_reconstruction->scan.Merge();
+            g_reconstruction->frame_index = index;
+        }
 
         //save point cloud into dataset
         Tango3DR_PointCloud* pcl = g_reconstruction->depth.PCL(g_reconstruction->frame_timestamp);
@@ -484,6 +488,11 @@ namespace oc {
         if (!scan.Data().empty() || !fromUser) {
             scan.ClearContext();
             render_mutex_.unlock();
+            if (!scan.Context()) {
+                //Setup3DR failed again inside ClearContext and reported it
+                binder_.Release();
+                return;
+            }
 
             if (fromUser) {
                 while (true) {
