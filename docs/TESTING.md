@@ -24,7 +24,13 @@ Outputs (`arm64-v8a` only):
 | `scanner\app\build\outputs\apk\debug\app-debug.apk` | local debug key | about 48 MB |
 | `scanner\app\build\outputs\apk\release\app-release.apk` | release key if configured, otherwise the local debug key | about 33 MB (R8 + resource shrinking) |
 
-Two build details worth knowing:
+Build details worth knowing:
+
+- Several worktrees (one per session) are built through the same `subst` drive letter and the same
+  Gradle daemon. The daemon's file-system snapshot of `P:\` can then belong to another worktree, and
+  incremental Java compilation fails with "cannot find symbol" for code that exists. Fix:
+  `tools\build.ps1 -Tasks "clean assembleDebug" -GradleArgs "--no-watch-fs"`. The script may also not
+  return after "BUILD SUCCESSFUL" (the daemon holds the output pipe); the log file is complete.
 
 - The 2018 `libtango_3d_reconstruction.so` is rejected by the lld in NDK r26+ ("invalid local symbol
   '_edata' in global part of symbol table"). The Gradle task `fixTango3drSymtab` writes a copy to
@@ -161,8 +167,9 @@ autofocus, no plane finding, the camera config with the largest CPU image up to 
 side, CPU-image texture frames of 1080 x 1920 (the old "fullHD" size: reconstr.cc, app.cc and
 postproc/texturize.cc expect multiples of 360 x 640).
 
-Texture frames in the dataset now come with `<n>.shp` (sharpness, used to leave out motion-blurred
-frames) and `<n>.cal` (that frame's cx cy fx fy; ApplyFrames sets them per frame because autofocus
+Each texture frame's `<n>.tms` now holds `timestamp sharpness cx cy fx fy` (older datasets: only
+the timestamp). The sharpness is used to leave out motion-blurred frames; the intrinsics are set per
+frame by ApplyFrames because autofocus
 moves them: up to 0.45 % between sessions on the S20 FE).
 
 ## Emulator
@@ -422,3 +429,54 @@ Known issues left:
   state, so it should survive), a native Tango3DR error, the release APK.
 - PNG texture loading in the debug build: about 0.55 s per 2048x2048 texture (old reader about 0.28 s);
   not measured in a release build.
+
+### Phone test, 2026-12-06: step 2 + step 3 merged, S20 FE
+
+Merge `b00ff06` plus `8a8aac3` (app.cc: CPU colour only for fused frames, no 10 s frame drop,
+ArFrame timestamps), `38b05cb` (frame-job timing) and `9c8d0c3` (fewer dataset files per frame).
+Evidence in `scans/20261206_merged/` and `scans/20261206_merged_rate/`.
+
+**Fused-frame rate.** Each fused frame is one job on the `3dr-worker` thread; the GL thread only
+offers a new frame when the worker is free (FrameToken). Per-stage times (`3DScanJob`), release build:
+
+| | 38b05cb | 9c8d0c3 |
+|---|---|---|
+| job total (median) | 330 ms | 306 ms |
+| texture frame (JPEG 1080 × 1920 q95 + pose/state/timestamp files) | 192 ms (JPEG 72) | 131 ms |
+| preview + merge / point-cloud file / Retango / Tango3DR | 58 / 31 / 28 / 24 ms | 58 / 29 / 44 / 40 ms |
+| new raw depth frames/s while moving (median) | 7.7 | 7.7 |
+| fused frames/s while moving (median) | 1.9 | 2.9 |
+
+The limit is the worker, and most of its time is file I/O: about 25 ms per file created in the dataset
+on shared storage (`/sdcard/Documents/3D Live Scanner/dataset`), 7 files per frame after `9c8d0c3`
+(was 10). Not the pose-difference check, not the 100 ms throttle (at most 10/s), not the GL thread
+(30 fps, colour conversion 17–29 ms in release). In the -O0 debug build the job takes ~500 ms and
+about 1.9 frames/s are fused (step 2 alone: 1.0/s). The next step would be the live dataset in
+app-private storage (`getFilesDir()`), or writing the texture frames on a second thread.
+
+**Desk-corner scan (debug 9c8d0c3), compared with the earlier ones:**
+
+| | baseline 050115 | step 2 054941 | merged 062511 |
+|---|---|---|---|
+| triangles | 23,636 | 39,246 | 28,625 |
+| components (largest share) | 3 (84.4 %) | 6 (88.4 %) | 6 (92.0 %) |
+| open-edge share | 7.91 % | 7.89 % | 7.32 % |
+| area | 13.2 m² | 21.5 m² | 16.3 m² |
+| texture `lap_var` / `grad_mean` | 360 / 2.34 | 471 / 2.89 | 395 / 2.68 |
+| texture frames | 360 × 640 | 1008 × 2154 | 1080 × 1920 (66 of 69 used) |
+| fused frames/s while moving | not logged | 1.0 | 1.9 |
+| RET_CHECK/s | 5.1 | 5.5 | 8.0 |
+
+The merged scan is the second attempt in that session (the first was ended with Back after 30 s, the
+app's normal System.exit); it ran 49 s. No hint was shown. The texture intrinsics did not change
+during the scan (fx 1459.4, fy 1450.6, cx 971.3, cy 533.0 every second).
+
+**Step 3 behaviours on the merged build:**
+- No crash in four app processes (scan, viewer, post-processing, file manager).
+- Threads during a 95 s scan (`tools\phone_stats.ps1`, `stats_scan2.csv`): 89–91, flat; memory
+  380–485 MB PSS. 8 threads are named `3dr-worker`: Tango3DR's parallel-integration threads are
+  started from the worker thread and inherit its name (Linux copies the creator's thread name); the
+  count stays at 8.
+- Cold start with the camera permission revoked (`pm revoke ... CAMERA`): the system permission
+  dialog appears over the file manager; after "allow" the model list loads. No crash.
+
