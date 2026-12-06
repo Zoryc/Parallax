@@ -166,7 +166,9 @@ frames fused, the number of fused frames, the median of each `3DScanJob` stage, 
 time and the draw rate. `export_check/run.ps1` compiles the exporter as a command-line tool with the NDK
 (after an app build, for the libpng/libjpeg-turbo `.a` files), runs it on the phone in
 `/data/local/tmp/export_check` (removed afterwards) and pulls the `.glb`/`.ply`. `check_export.py` checks
-their structure (see its docstring); it is not the Khronos glTF validator.
+their structure (see its docstring); it is not the Khronos glTF validator. To run that one:
+`npm install gltf-validator` in a scratch folder, then `validator.validateBytes(new
+Uint8Array(fs.readFileSync(file)))` from Node and print `issues.numErrors` / `numWarnings`.
 
 ### Depth and camera diagnostics (step 2)
 
@@ -605,7 +607,9 @@ Other checks:
   opens with its textures.
 - Export through the UI: `20261206_170946.glb` (10.6 MB, 4 primitives, 37,601 triangles, 4 PNG
   textures) and `.ply` (1.0 MB, 20,288 vertices) in the model folder; `tools/check_export.py`: all
-  checks pass, triangle count and bounding box equal to the OBJ. Not opened in Blender here, and the
-  Khronos glTF validator was not run (see the step 4 notes).
+  checks pass, triangle count and bounding box equal to the OBJ. Khronos glTF validator
+  (npm `gltf-validator` 2.0.0-dev.3.10, `validateBytes`) on this file and on the baseline model's
+  `.glb`: 0 errors, 0 warnings, 0 infos, 0 hints (`export_ui/gltf_validator.json`,
+  `export_check/gltf_validator.json`). Not opened in Blender here.
 - A legacy `Documents/3D Live Scanner/dataset` created by another install cannot be deleted by this
   one (only its own files are visible to it); it stays hidden in the list.
