@@ -198,4 +198,22 @@
     <string name="hint_few_features">Málo detailů, miřte na texturovanou plochu</string>
     <string name="hint_dark">Příliš tma</string>
     <string name="hint_little_depth">Málo hloubky</string>
+
+    <!-- Optional AI depth (step 5). English in every locale until translated. -->
+    <string name="ai_depth">AI depth</string>
+    <string name="ai_depth_summary">After saving, fill the gaps of the camera depth (plain walls, thin objects) with an on-device AI model. Off by default; post-processing takes longer; needs a one-time model download.</string>
+    <string name="ai_depth_model">AI depth model</string>
+    <string name="ai_depth_model_missing">Not downloaded. Tap to download.</string>
+    <string name="ai_depth_model_manual">placed by hand</string>
+    <string name="ai_depth_model_manual_present">The model in use was placed by hand; remove it with adb or a file manager.</string>
+    <string name="ai_depth_download">Download</string>
+    <string name="ai_depth_download_question">AI depth needs a model file (%1$s, licence %2$s) from the GitHub release of the app. Download it now? The model runs on the phone; scans are not uploaded.</string>
+    <string name="ai_depth_downloading">Downloading the AI depth model</string>
+    <string name="ai_depth_download_failed">The download failed (%1$s). AI depth stays off.</string>
+    <string name="ai_depth_offline">No internet connection: the AI depth model cannot be downloaded now. AI depth stays off; scanning works as before.</string>
+    <string name="ai_depth_manual">You can try again later, or copy the model to the phone yourself:\n%1$s\n→ %2$s</string>
+    <string name="ai_depth_delete">Delete</string>
+    <string name="ai_depth_delete_question">Delete the downloaded AI depth model? AI depth is turned off.</string>
+    <string name="ai_depth_skipped">AI depth skipped: using the camera depth only</string>
+    <string name="event_ai_depth">AI depth</string>
 </resources>

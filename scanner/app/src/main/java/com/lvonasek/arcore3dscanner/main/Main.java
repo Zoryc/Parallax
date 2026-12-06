@@ -34,6 +34,7 @@ import androidx.core.content.FileProvider;
 
 
 import com.lvonasek.arcore3dscanner.R;
+import com.lvonasek.arcore3dscanner.ml.AiDepth;
 import com.lvonasek.arcore3dscanner.sketchfab.OAuth;
 import com.lvonasek.arcore3dscanner.ui.AbstractActivity;
 import com.lvonasek.arcore3dscanner.ui.CommonDialogs;
@@ -245,6 +246,9 @@ public class Main extends AbstractActivity implements View.OnClickListener,
                       System.exit(0);
                     }
                   }
+                  // optional AI depth (off by default): rebuild with AI-filled gaps, else keep i
+                  File ai = isFaceModeOn(Main.this) ? null : AiDepth.enhance(Main.this, i);
+                  if (ai != null) i = ai;
                   JNI.texturize(i.getAbsolutePath().getBytes(), o.getAbsolutePath().getBytes(), poiss, analy);
                   Service.finish(o.getAbsolutePath());
                 }
@@ -522,6 +526,8 @@ public class Main extends AbstractActivity implements View.OnClickListener,
 
   @Override
   public void onBackPressed() {
+    if (AiDepth.cancelIfRunning(this))
+      return; // AI depth stops; the post-processing continues with the ARCore-only model
     if (mARBinded && !isFaceModeOn(this)) {
       pauseScanning();
       if (JNI.getScanSize() > 0) {

@@ -129,6 +129,23 @@
                             android:title="@string/textures" />
 
                     </PreferenceCategory>
+
+                    <!-- Optional AI depth (step 5): ml/AiDepthSettings.java -->
+                    <PreferenceCategory
+                        android:key="cat_ai_depth"
+                        android:title="@string/ai_depth">
+
+                        <SwitchPreference
+                            android:defaultValue="false"
+                            android:key="@string/pref_ai_depth"
+                            android:summary="@string/ai_depth_summary"
+                            android:title="@string/ai_depth" />
+
+                        <Preference
+                            android:key="@string/pref_ai_model"
+                            android:title="@string/ai_depth_model" />
+
+                    </PreferenceCategory>
                 </PreferenceScreen>
 
                 <PreferenceScreen

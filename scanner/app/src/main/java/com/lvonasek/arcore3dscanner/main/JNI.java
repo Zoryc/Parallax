@@ -140,6 +140,7 @@ public class JNI
     String event = bytes == null ? "" : new String(bytes);
     event = event.replace("ANALYSE", r.getString(R.string.event_analyse));
     event = event.replace("FEW_FEATURES", r.getString(R.string.event_features));
+    event = event.replace("AIDEPTH", r.getString(R.string.event_ai_depth));
     event = event.replace("CONVERT", r.getString(R.string.event_convert));
     event = event.replace("IMAGE", r.getString(R.string.event_image));
     event = event.replace("MERGE", r.getString(R.string.event_merge));
