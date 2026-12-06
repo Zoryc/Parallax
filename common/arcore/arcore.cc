@@ -24,6 +24,13 @@ namespace oc {
         const int kMinConfidenceSfm = 128;
         const int kMinConfidenceTof = 32;
 
+        // Upper limit for the CPU camera image (long side) when choosing a camera config.
+        const int kMaxCpuImageSide = 1920;
+
+        // Depth range for fused points (Tango3DR also clips with the app's min/max depth).
+        const float kMinDepth = 0.05f;
+        const float kMaxDepth = 100.0f;
+
         // Minimum time between two fused depth frames (see UpdateFeaturePoints).
         const int64_t kMinFusedIntervalNs = 100000000LL;
 
@@ -241,7 +248,9 @@ namespace oc {
                                    i, iw, ih, tw, th, fmin, fmax, depthUsage, cameraId ? cameraId : "?");
                         if (cameraId) ArString_release(cameraId);
                         int64_t area = (int64_t)iw * ih;
-                        if (area > bestArea) {
+                        // Largest CPU image whose long side is at most kMaxCpuImageSide:
+                        // bigger images only cost ARCore time, texture frames are 1080x1920.
+                        if ((area > bestArea) && (std::max(iw, ih) <= kMaxCpuImageSide)) {
                             bestArea = area;
                             best = i;
                         }
@@ -531,20 +540,22 @@ namespace oc {
     // ArFrame_transformCoordinates2d), so it shares the display projection matrix that
     // reconstr.cc turns into Tango3DR intrinsics (Reconstruction::GetCalibration), and
     // the display-oriented pose. Pixels are sampled from the full-resolution YUV image
-    // of the camera config chosen in the constructor (the largest CPU image), not from
+    // of the camera config chosen in the constructor (the largest CPU image up to
+    // kMaxCpuImageSide), not from
     // the screen-sized GPU texture readback. Memory layout matches the old
     // glReadPixels result: RGBA, bottom row first.
     //
-    // minWidth: if the display crop is narrower than this, the output is upsampled to
-    // this width (keeps reconstr.cc on its "width > 1000 -> 1/3 scale" live path).
-    // Width and height are multiples of 6 (YUV 4:2:0 at 1/3 scale needs even sizes).
-    Image* ARCore::GetCameraImage(int minWidth) {
+    // ow x oh is the output size, 1080 x 1920 from ARCoreService (the old "fullHD" frame).
+    // Several consumers assume integer multiples of 360 x 640: reconstr.cc takes 1/3 for
+    // the live colour (width > 1000), postproc/texturize.cc downscales by width / 360 to
+    // 360 x 640, app.cc by width / 360 for pose correction. On the S20 FE the display crop
+    // of the 1920 x 1080 CPU image is 897 x 1920 px, so x is upsampled 1.2x, y is 1:1.
+    Image* ARCore::GetCameraImage(int ow, int oh) {
         if (!use_cpu_image_ || face_mode_ || !ar_session_ || !ar_frame_)
             return nullptr;
         ArImage* image = nullptr;
         if ((ArFrame_acquireCameraImage(ar_session_, ar_frame_, &image) != AR_SUCCESS) || !image) {
             depth_telemetry.camera_image_failures++;
-            cpu_image_failed_ns_ = frame_timestamp_ns;
             return nullptr;
         }
         ArImageFormat format = AR_IMAGE_FORMAT_INVALID;
@@ -556,7 +567,6 @@ namespace oc {
         if ((format != AR_IMAGE_FORMAT_YUV_420_888) || (planes < 3) || (iw <= 0) || (ih <= 0)) {
             ArImage_release(image);
             depth_telemetry.camera_image_failures++;
-            cpu_image_failed_ns_ = frame_timestamp_ns;
             return nullptr;
         }
         const uint8_t* yData = nullptr;
@@ -575,7 +585,6 @@ namespace oc {
         if (!yData || !uData || !vData) {
             ArImage_release(image);
             depth_telemetry.camera_image_failures++;
-            cpu_image_failed_ns_ = frame_timestamp_ns;
             return nullptr;
         }
 
@@ -592,13 +601,8 @@ namespace oc {
         if (spanX < 16 || spanY < 16) {
             ArImage_release(image);
             depth_telemetry.camera_image_failures++;
-            cpu_image_failed_ns_ = frame_timestamp_ns;
             return nullptr;
         }
-        float factor = spanX < minWidth ? minWidth / spanX : 1.0f;
-        int ow = (int)(spanX * factor + 0.5f) / 6 * 6;
-        int oh = (int)(spanY * factor + 0.5f) / 6 * 6;
-        if (ow < minWidth && minWidth > 0) ow = (minWidth + 5) / 6 * 6;
 
         if (!logged_intrinsics_) {
             logged_intrinsics_ = true;
@@ -728,14 +732,25 @@ namespace oc {
         colour_ms_ = (t1.tv_sec - t0.tv_sec) * 1000.0f + (t1.tv_nsec - t0.tv_nsec) * 1e-6f;
         ArImage_release(image);
         depth_telemetry.camera_images++;
+        cpu_image_ns_ = frame_timestamp_ns;
         return output;
     }
 
-    // True when the raw depth image of the current frame has a new timestamp, i.e. this
-    // frame will produce points in UpdateFeaturePoints (also true without the Depth API,
-    // where sparse feature points are used on every frame).
-    bool ARCore::IsDepthFresh() {
-        if (!useDepth || face_mode_)
+    // True when this frame will be fused by UpdateFeaturePoints, so it needs the CPU-image
+    // colour frame: the scan is recording, and (with the Depth API) the raw depth image has
+    // a new timestamp and the minimum interval has passed. Recording is either set with
+    // SetRecording() or, while nobody has called it, inferred from UpdateFeaturePoints
+    // having run in the last 3 s (app.cc asks for points only while recording). The first
+    // frame of a recording therefore gets the cheap colour frame and is not fused.
+    bool ARCore::WillFuse() {
+        if (face_mode_)
+            return false;
+        bool recording = recording_ >= 0 ? recording_ != 0 :
+                         (last_points_request_ns_ > 0) &&
+                         (frame_timestamp_ns - last_points_request_ns_ < 3000000000LL);
+        if (!recording)
+            return false;
+        if (!useDepth)
             return true;
         if (tracking_state_ != AR_TRACKING_STATE_TRACKING)
             return false;
@@ -1108,10 +1123,19 @@ namespace oc {
     // - Every image is read with its own row and pixel stride (R6).
     void ARCore::UpdateFeaturePoints() {
         points.clear();
+        last_points_request_ns_ = frame_timestamp_ns;
         if (!UpdateAnchor()) {
             return;
         }
         has_coordinate_system_ = true;
+
+        // Every fused frame stores its colour frame in the dataset, and all of them must
+        // have the same size. So with CPU-image colour, fuse only frames whose colour came
+        // from the CPU image (not the GPU-readback fallback after a failed
+        // ArFrame_acquireCameraImage, nor the cheap frame WillFuse() asked for).
+        if (use_cpu_image_ && !face_mode_ && (cpu_image_ns_ != frame_timestamp_ns)) {
+            return;
+        }
 
         if (!useDepth) {
             ArPointCloud *ar_point_cloud = nullptr;
@@ -1130,10 +1154,6 @@ namespace oc {
         }
 
         if (tracking_state_ != AR_TRACKING_STATE_TRACKING) {
-            return;
-        }
-        if (cpu_image_failed_ns_ == frame_timestamp_ns) {
-            // no colour frame of the right size for this frame: do not fuse it
             return;
         }
 
@@ -1324,7 +1344,7 @@ namespace oc {
                     }
                     if (!horizontal && !vertical) {
                         //store the refused point to process later
-                        if ((c.z >= depth_min) && (c.z <= depth_max))
+                        if ((c.z >= kMinDepth) && (c.z <= kMaxDepth))
                             refused.emplace_back(toPoint(x, y, c.z - offset, 0.5f));
 
                         //mark edge points for wall validation
@@ -1341,7 +1361,7 @@ namespace oc {
                     continue;
                 }
 
-                if ((d < depth_min) || (d > depth_max) || (d <= 0.05)) {
+                if ((d < kMinDepth) || (d > kMaxDepth) || (d <= 0.05)) {
                     rangeRejects++;
                     continue;
                 }
@@ -1467,6 +1487,7 @@ namespace oc {
                     stats_depth_timestamp_ = ts;
                     stats_fresh_++;
                     if (dt > 0 && dt < 2) fresh_rate += (1.0f / dt - fresh_rate) * 0.2f;
+                    const int minConfidence = has_depth_sensor ? kMinConfidenceTof : kMinConfidenceSfm;
                     ArImage* confImage = nullptr;
                     if (ArFrame_acquireRawDepthConfidenceImage(ar_session_, ar_frame_, &confImage) == AR_SUCCESS) {
                         DepthPlane c;
@@ -1475,7 +1496,7 @@ namespace oc {
                             for (int y = 0; y < c.height; y += 2) {
                                 for (int x = 0; x < c.width; x += 2) {
                                     total++;
-                                    if (c.Confidence(x, y) >= kMinConfidenceSfm) good++;
+                                    if (c.Confidence(x, y) >= minConfidence) good++;
                                 }
                             }
                             float coverage = total ? good / (float)total : 0;
@@ -1548,7 +1569,7 @@ namespace oc {
         const DepthTelemetry& t = depth_telemetry;
         DEPTH_LOG("fps %.1f track %s/%s | raw depth new %.1f/s fused %.1f/s repeat %.1f/s unavail %.1f/s"
                   " | smooth ok %.1f/s new %.1f/s | %dx%d valid %d conf %d pts %d filled %d outl %d range %d"
-                  " | coverage %.2f rate %.1f | ang %.0f deg/s lin %.2f m/s | hint %d | colour frames %.1f/s fail %lld, %.0f ms",
+                  " | coverage %.2f rate %.1f | ang %.0f deg/s lin %.2f m/s | hint %d | colour frames %.1f/s fail %lld, %.0f ms | texture fx %.1f fy %.1f cx %.1f cy %.1f",
                   frames_since_log / s,
                   tracking_state_ == AR_TRACKING_STATE_TRACKING ? "ok" : (tracking_state_ == AR_TRACKING_STATE_PAUSED ? "paused" : "stopped"),
                   TrackingFailureName(tracking_failure_),
@@ -1558,7 +1579,8 @@ namespace oc {
                   (t.smooth_frames - last_log_smooth) / s, (t.smooth_fresh - last_log_smooth_fresh) / s,
                   t.width, t.height, t.valid, t.confident, t.accepted, t.hole_filled, t.rejected_outlier,
                   t.rejected_range, depth_coverage, fresh_rate, angular_speed, linear_speed, (int)g_hint,
-                  (t.camera_images - last_log_images) / s, (long long)t.camera_image_failures, colour_ms_);
+                  (t.camera_images - last_log_images) / s, (long long)t.camera_image_failures, colour_ms_,
+                  depth_fx_, depth_fy_, depth_cx_, depth_cy_);
         last_log_ns = frame_timestamp_ns;
         frames_since_log = 0;
         last_log_stats_fresh_ = stats_fresh_;

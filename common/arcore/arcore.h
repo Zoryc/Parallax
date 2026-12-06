@@ -33,7 +33,7 @@ namespace oc {
         int accepted = 0;           // points produced
         int hole_filled = 0;        // low-confidence pixels filled from smoothed depth
         int rejected_outlier = 0;   // median / isolated-pixel test failed
-        int rejected_range = 0;     // outside [depth_min, depth_max]
+        int rejected_range = 0;     // outside [kMinDepth, kMaxDepth]
         int acquire_status = 0;     // last ArFrame_acquireRawDepthImage16Bits status
         long long fresh_frames = 0;
         long long repeated_frames = 0;
@@ -67,17 +67,18 @@ namespace oc {
         std::vector<glm::vec3> GetActiveAnchors();
 
         // Colour frame for texturing, taken from the CPU camera image (not the
-        // screen). The image covers the same view as the display, so the
-        // display projection matrix describes it (see GetCameraImage in
+        // screen), ow x oh pixels. The image covers the same view as the display, so
+        // the display projection matrix describes it (see GetCameraImage in
         // arcore.cc). Returns nullptr when no CPU image is available.
-        Image* GetCameraImage(int minWidth);
+        Image* GetCameraImage(int ow, int oh);
 
         std::vector<float> GetDistortion();
 
-        // True when this frame carries a new raw depth image (it will be fused).
-        bool IsDepthFresh();
+        // True when this frame will be fused (see arcore.cc).
+        bool WillFuse();
 
-        DepthTelemetry GetDepthTelemetry() const { return depth_telemetry; }
+        // Recording state from the caller; until it is called, WillFuse() infers it.
+        void SetRecording(bool on) { recording_ = on ? 1 : 0; }
 
         Mesh GetFace(glm::mat4 matrix) { UpdateFace(matrix); return face_mesh; };
 
@@ -99,8 +100,6 @@ namespace oc {
         void RemoveFaceDetails() { face_not_all = true; }
 
         void RenderCamera(ARCoreCamera::Effect effect = ARCoreCamera::GRAYSCALE, int scale = 1);
-
-        void SetDepthRange(float min_depth, float max_depth) { depth_min = min_depth; depth_max = max_depth; }
 
         void SetNVScheme(ARCoreCamera::NightVisionScheme s) { camera.SetNVScheme(s); }
 
@@ -152,8 +151,6 @@ namespace oc {
         std::vector<glm::vec4> points;
         float offset;
         float resolution;
-        float depth_min = 0.05f;
-        float depth_max = 100.0f;
         bool face_not_all = false;
         bool texture_initialized_ = false;
         bool useDepth;
@@ -178,7 +175,9 @@ namespace oc {
         int64_t hint_since_ns = 0;
         int64_t hint_shown_ns_ = 0;
         int64_t tracking_since_ns_ = 0;
-        int64_t cpu_image_failed_ns_ = -1;
+        int64_t cpu_image_ns_ = -1;          // frame whose colour came from the CPU image
+        int64_t last_points_request_ns_ = 0; // last UpdateFeaturePoints (app.cc: recording)
+        int recording_ = -1;                 // -1 unknown (inferred), 0 no, 1 yes
         int64_t last_fused_ns_ = 0;
         float colour_ms_ = 0;
         int64_t stats_depth_timestamp_ = 0;

@@ -46,9 +46,8 @@ namespace oc {
 
         Image* GetDepthmap();
 
-        DepthTelemetry GetDepthTelemetry();
-
         // Time of the current AR frame in seconds (ArFrame_getTimestamp on ARCore).
+        // For app.cc's frame_timestamp (R13), which still uses clock(); pending the merge.
         double GetTimestamp();
 
         Image* GetImage(ARCoreCamera::Effect effect = ARCoreCamera::NONE);
@@ -83,7 +82,9 @@ namespace oc {
 
         void SetResolution(float res);
 
-        void SetDepthRange(float min_depth, float max_depth);
+        // Optional: tell ARCore whether the scan records, so it knows which frames need
+        // the CPU-image colour (otherwise inferred; see ARCore::WillFuse).
+        void SetRecording(bool on);
 
     private:
         ARCore* google;
