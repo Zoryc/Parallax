@@ -190,4 +190,12 @@
     <string name="fd_scan_type_tree">Strom</string>
     <string name="fd_scan_type_other">Ostatní</string>
     <string name="fd_scan_limit">Maximální počet dosažených skenů. Chcete-li pokračovat, smažte některá skenování nebo se obraťte na office@forestdesign.ro a získejte další informace.</string>
+
+    <!-- Scanning guidance (ScanGuidance.java) !-->
+    <string name="hint_move_sideways">Pohybujte se pomalu a do strany</string>
+    <string name="hint_too_fast">Příliš rychle</string>
+    <string name="hint_turning">Otáčíte se na místě</string>
+    <string name="hint_few_features">Málo detailů, miřte na texturovanou plochu</string>
+    <string name="hint_dark">Příliš tma</string>
+    <string name="hint_little_depth">Málo hloubky</string>
 </resources>

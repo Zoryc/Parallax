@@ -190,4 +190,12 @@
     <string name="fd_scan_type_tree">Baum</string>
     <string name="fd_scan_type_other">Andere</string>
     <string name="fd_scan_limit">Maximale Anzahl von Scans erreicht. Löschen Sie einige Scans, um fortzufahren, oder wenden Sie sich für weitere Informationen an office@forestdesign.ro.</string>
+
+    <!-- Scanning guidance (ScanGuidance.java) !-->
+    <string name="hint_move_sideways">Langsam seitwärts bewegen</string>
+    <string name="hint_too_fast">Zu schnell</string>
+    <string name="hint_turning">Sie drehen sich auf der Stelle</string>
+    <string name="hint_few_features">Zu wenig Details, auf eine strukturierte Fläche zielen</string>
+    <string name="hint_dark">Zu dunkel</string>
+    <string name="hint_little_depth">Wenig Tiefe hier</string>
 </resources>

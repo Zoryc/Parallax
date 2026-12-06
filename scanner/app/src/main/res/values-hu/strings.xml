@@ -190,4 +190,12 @@
     <string name="fd_scan_type_tree">Fa</string>
     <string name="fd_scan_type_other">Egyéb</string>
     <string name="fd_scan_limit">Maximális mennyiségű letapogatás elérése. A folytatáshoz töröljön néhány vizsgálatot, vagy további információkért forduljon a office@forestdesign.ro címre.</string>
+
+    <!-- Scanning guidance (ScanGuidance.java) !-->
+    <string name="hint_move_sideways">Mozogjon lassan, oldalirányban</string>
+    <string name="hint_too_fast">Túl gyors</string>
+    <string name="hint_turning">Egy helyben forog</string>
+    <string name="hint_few_features">Kevés részlet, célozzon mintázott felületre</string>
+    <string name="hint_dark">Túl sötét</string>
+    <string name="hint_little_depth">Kevés mélységadat</string>
 </resources>

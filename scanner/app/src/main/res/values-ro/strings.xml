@@ -190,4 +190,12 @@
     <string name="fd_scan_type_tree">Arbore</string>
     <string name="fd_scan_type_other">Altele</string>
     <string name="fd_scan_limit">Numărul maxim de scanări atins. Ștergeți unele scanări pentru a continua sau contactați office@forestdesign.ro pentru mai multe informații.</string>
+
+    <!-- Scanning guidance (ScanGuidance.java) !-->
+    <string name="hint_move_sideways">Mișcați-vă încet și lateral</string>
+    <string name="hint_too_fast">Prea repede</string>
+    <string name="hint_turning">Vă rotiți pe loc</string>
+    <string name="hint_few_features">Prea puține detalii, îndreptați spre o zonă texturată</string>
+    <string name="hint_dark">Prea întuneric</string>
+    <string name="hint_little_depth">Puțină adâncime aici</string>
 </resources>

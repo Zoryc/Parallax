@@ -111,7 +111,11 @@ public class Indicators implements Runnable {
                     mInfoRight.setTextColor(Color.WHITE);
 
                 //update info about AR
-                updateText(JNI.getEvent(mMain.getResources()));
+                String event = JNI.getEvent(mMain.getResources());
+                if (event.isEmpty() && (mMain instanceof Main) && ((Main) mMain).isRecording()) {
+                    event = ScanGuidance.getHint(mMain.getResources());
+                }
+                updateText(event);
             });
         }
     }

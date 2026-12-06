@@ -104,6 +104,11 @@ public class Main extends AbstractActivity implements View.OnClickListener,
   boolean mRecording = false;
   float mCameraRecordYaw = 0;
 
+  /** True while the scan is recording (used for the scanning hint). */
+  boolean isRecording() {
+    return m3drRunning && JNI.motionTrackingMessages;
+  }
+
   int getARMode() {
     int mode = getBackend(this) * 3; //0 = GOOGLE_SFM, 3 = HUAWEI_SFM
     if (isFaceModeOn(this)) {

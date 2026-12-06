@@ -190,4 +190,12 @@
     <string name="fd_scan_type_tree">树</string>
     <string name="fd_scan_type_other">其他</string>
     <string name="fd_scan_limit">已达到最大的扫描量。删除一些扫描来继续，或联系office@forestdesign.ro，以获得更多信息。</string>
+
+    <!-- Scanning guidance (ScanGuidance.java) !-->
+    <string name="hint_move_sideways">请缓慢横向移动</string>
+    <string name="hint_too_fast">太快了</string>
+    <string name="hint_turning">您在原地转动</string>
+    <string name="hint_few_features">细节太少，请对准有纹理的区域</string>
+    <string name="hint_dark">太暗了</string>
+    <string name="hint_little_depth">此处深度信息很少</string>
 </resources>
