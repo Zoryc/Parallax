@@ -40,9 +40,13 @@ public final class ModelDownloader {
     ConnectivityManager cm = (ConnectivityManager) context.getSystemService(Context.CONNECTIVITY_SERVICE);
     if (cm == null)
       return false;
-    Network network = cm.getActiveNetwork();
-    NetworkCapabilities caps = network == null ? null : cm.getNetworkCapabilities(network);
-    return caps != null && caps.hasCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET);
+    try {
+      Network network = cm.getActiveNetwork();
+      NetworkCapabilities caps = network == null ? null : cm.getNetworkCapabilities(network);
+      return caps != null && caps.hasCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET);
+    } catch (SecurityException e) {
+      return true;   // cannot tell: try the download, its error explains the rest
+    }
   }
 
   /** Asks whether to download; explains how to get the model when there is no network. */
