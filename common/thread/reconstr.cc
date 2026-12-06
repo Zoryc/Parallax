@@ -12,14 +12,18 @@ namespace oc {
 
     Reconstruction* g_reconstruction = nullptr;
 
-    void* ProcessDummy(void*) {
+    // The frame jobs below run on the reconstruction worker (Reconstruction::RunJob)
+    // while it holds binder_; RunJob gives binder_ back after they return.
+
+    void ProcessReconstruction();
+
+    void ProcessDummy() {
+        // Not scanning: hold the token for 100 ms so the GL thread refreshes the
+        // frame fields (camera image, pose) at about 10 Hz instead of every frame.
         usleep(100000);
-        pthread_detach(g_reconstruction->threadId);
-        g_reconstruction->binder_mutex_.unlock();
-        return 0;
     }
 
-    void* ProcessPoseCorrection(void*) {
+    void ProcessPoseCorrection() {
 
         double best_accuracy = INT_MAX;
         glm::mat4 orig_mat = g_reconstruction->frame_viewmat;
@@ -30,15 +34,17 @@ namespace oc {
 
         //validate continuity
         if (camera.keypoints.empty() || render.keypoints.empty()) {
-            g_reconstruction->Start(Reconstruction::RECONSTRUCTION);
-            pthread_detach(g_reconstruction->threadId);
-            return 0;
+            ProcessReconstruction();
+            return;
         }
 
         //convert points into 3D
         std::vector<glm::vec3> points3d;
         float w = g_reconstruction->request_image->GetWidth();
         float h = g_reconstruction->request_image->GetHeight();
+        // static_meshes_ and the camera are also used by the GL thread
+        std::unique_lock<std::mutex> render_lock(g_reconstruction->render_mutex_);
+        glm::mat4 projection = g_reconstruction->scene.renderer->camera.projection;
         if (g_reconstruction->scene.static_meshes_.empty()) {
             glm::mat4 screen2world = glm::inverse(g_reconstruction->frame_pose[SCREEN_CAMERA]);
             for (cv::KeyPoint& p : render.keypoints) {
@@ -58,6 +64,7 @@ namespace oc {
                                                             g_reconstruction->frame_pose[SCREEN_CAMERA],
                                                             points2d);
         }
+        render_lock.unlock();
 
         std::vector<cv::DMatch> allMatches, matches;
         matcher.match(camera.descriptors, render.descriptors, allMatches);
@@ -83,7 +90,7 @@ namespace oc {
                 g_reconstruction->request_matrix.erase(g_reconstruction->request_matrix.begin());
 
                 //reproject CV descriptors
-                glm::mat4 m = g_reconstruction->scene.renderer->camera.projection * matrix;
+                glm::mat4 m = projection * matrix;
                 for (int i = 0; i < points3d.size(); i++) {
                     glm::vec4 v = m * glm::vec4(points3d[i], 1);
                     v /= fabs(v.w);
@@ -128,12 +135,15 @@ namespace oc {
             g_reconstruction->frame_pose = ARCoreService::GetPose(g_reconstruction->frame_calibration, orig_mat);
             g_reconstruction->frame_viewmat = orig_mat;
         }
-        g_reconstruction->Start(Reconstruction::RECONSTRUCTION);
-        pthread_detach(g_reconstruction->threadId);
-        return 0;
+        ProcessReconstruction();
     }
 
-    void* ProcessReconstruction(void*) {
+    void ProcessReconstruction() {
+
+        //no Tango3DR context: Setup3DR failed and reported it
+        if (!g_reconstruction->scan.Context()) {
+            return;
+        }
 
         //process camera calibration
         int scale = g_reconstruction->frame_image->GetWidth() > 1000 ? 3 : 1;
@@ -142,14 +152,15 @@ namespace oc {
 
         //quit if there is nothing to be processed
         if (g_reconstruction->frame_points.empty()) {
-            pthread_detach(g_reconstruction->threadId);
-            g_reconstruction->binder_mutex_.unlock();
-            return 0;
+            return;
         }
 
-        g_reconstruction->render_mutex_.lock();
-        g_reconstruction->depth.ADD(g_reconstruction->frame_points, g_reconstruction->frame_pose[COLOR_CAMERA], g_reconstruction->frame_image);
-        g_reconstruction->render_mutex_.unlock();
+        //scoped locks: RunJob catches exceptions, and a hand-locked render_mutex_ would
+        //then stay locked and hang the GL thread in OnDrawFrame
+        {
+            std::lock_guard<std::mutex> render_lock(g_reconstruction->render_mutex_);
+            g_reconstruction->depth.ADD(g_reconstruction->frame_points, g_reconstruction->frame_pose[COLOR_CAMERA], g_reconstruction->frame_image);
+        }
 
         //get data in Tango3DR format
         Tango3DR_ImageBuffer t3dr_image;
@@ -165,9 +176,7 @@ namespace oc {
         //process pointcloud
         if (!g_reconstruction->scan.Update(&g_reconstruction->depth, g_reconstruction->frame_timestamp,
                 &image_pose, &t3dr_image, &image_pose, g_reconstruction->holes_filling)) {
-            pthread_detach(g_reconstruction->threadId);
-            g_reconstruction->binder_mutex_.unlock();
-            return 0;
+            return;
         }
 
         //confirm that frame is in dataset
@@ -179,15 +188,17 @@ namespace oc {
         //process reconstructed geometry
         int index = g_reconstruction->texturize.GetLatestIndex(g_reconstruction->dataset);
         g_reconstruction->dataset->WritePreview(index, g_reconstruction->scan.Added());
-        g_reconstruction->render_mutex_.lock();
-        g_reconstruction->scan.Merge();
-        g_reconstruction->frame_index = index;
-        g_reconstruction->render_mutex_.unlock();
+        {
+            std::lock_guard<std::mutex> render_lock(g_reconstruction->render_mutex_);
+            g_reconstruction->scan.Merge();
+            g_reconstruction->frame_index = index;
+        }
 
         //save point cloud into dataset
         Tango3DR_PointCloud* pcl = g_reconstruction->depth.PCL(g_reconstruction->frame_timestamp);
         g_reconstruction->dataset->WritePointCloud(index, *pcl);
         Tango3DR_PointCloud_destroy(pcl);
+        delete pcl; //the struct comes from new in Retango::PCL
 
         //postprocess pointcloud
         g_reconstruction->depth.RES(g_reconstruction->scan.Resolution());
@@ -200,13 +211,14 @@ namespace oc {
         }
 
         g_reconstruction->request_newprojection = true;
-        g_reconstruction->binder_mutex_.unlock();
-        pthread_detach(g_reconstruction->threadId);
-        return 0;
     }
 
     Reconstruction::Reconstruction() {
         dataset = nullptr;
+        // Capacity 2, not 1: a job gives binder_ back just before it returns, so the GL
+        // thread can post the next frame while the worker still counts the old job as
+        // running. binder_ still allows only one frame in flight.
+        worker_ = new Worker("3dr-worker", 2);
         jumped = false;
         paused = true;
         tracked = false;
@@ -314,15 +326,16 @@ namespace oc {
 
     bool Reconstruction::InitTexturing(std::string input, bool fast) {
         if (!texturize.Init(input, true, fast)) {
+            // the caller (App::Texturize) returns at once: give its locks back
             render_mutex_.unlock();
-            binder_mutex_.unlock();
+            binder_.Release();
             return false;
         }
         return true;
     }
 
     void Reconstruction::PreviewChange(int frames) {
-        binder_mutex_.lock();
+        binder_.Acquire();
 
         //update cache
         int last = texturize.GetLatestIndex(dataset);
@@ -363,7 +376,7 @@ namespace oc {
                     if (data[j].first == d.first) {
                         Tango3DR_Status ret = Tango3DR_Mesh_destroy(data[j].second);
                         if (ret != TANGO_3DR_SUCCESS)
-                            exit(EXIT_SUCCESS);
+                            Errors::Report("Tango3DR_Mesh_destroy", ret);
                         data.erase(data.begin() + j);
                         if (data.empty()) {
                             break;
@@ -385,7 +398,7 @@ namespace oc {
         scan.Merge(data);
         scan.Delete(toDelete);
         render_mutex_.unlock();
-        binder_mutex_.unlock();
+        binder_.Release();
     }
 
     void Reconstruction::RenderGL(glm::mat4 view) {
@@ -414,41 +427,69 @@ namespace oc {
         lost = true;
         texturize.SetDistortion(distortion);
 
-        binder_mutex_.lock();
+        binder_.Acquire();
+        delete dataset;
         dataset = new Dataset(dataset_path);
         scan.Setup3DR(fabs(res), dmin, dmax, noise, clearing);
-        binder_mutex_.unlock();
+        binder_.Release();
     }
 
 
     void Reconstruction::SetPhotoMode(bool on) {
-        binder_mutex_.lock();
+        binder_.Acquire();
         photo_mode = on;
-        binder_mutex_.unlock();
+        binder_.Release();
     }
 
     void Reconstruction::Start(ReconstructionThread thread) {
-        struct thread_info *tinfo = 0;
-        switch (thread) {
-            case DUMMY:
-                pthread_create(&threadId, NULL, ProcessDummy, tinfo);
-                break;
-            case POSE_CORRECTION:
-                pthread_create(&threadId, NULL, ProcessPoseCorrection, tinfo);
-                break;
-            case RECONSTRUCTION:
-                pthread_create(&threadId, NULL, ProcessReconstruction, tinfo);
-                break;
+        // binder_ is taken, so no other frame job is queued or will start.
+        // If the job cannot be queued the frame is dropped and the token given back.
+        if (!worker_->Post([this, thread] { RunJob(thread); })) {
+            binder_.Release();
         }
     }
 
+    void Reconstruction::RunJob(ReconstructionThread thread) {
+        try {
+            switch (thread) {
+                case DUMMY:
+                    ProcessDummy();
+                    break;
+                case POSE_CORRECTION:
+                    ProcessPoseCorrection();
+                    break;
+                case RECONSTRUCTION:
+                    ProcessReconstruction();
+                    break;
+            }
+        } catch (const std::exception& e) {
+            LOGE("Reconstruction job %d failed: %s", (int)thread, e.what());
+            Errors::Report("reconstruction", (int)thread);
+        } catch (...) {
+            LOGE("Reconstruction job %d failed", (int)thread);
+            Errors::Report("reconstruction", (int)thread);
+        }
+        binder_.Release();
+    }
+
     void Reconstruction::Undo(bool fromUser, bool applyTextures) {
-        binder_mutex_.lock();
+        binder_.Acquire();
         render_mutex_.lock();
         request_newprojection = true;
+        if (!scan.Context()) {
+            //Setup3DR failed and reported it: nothing can be reconstructed
+            render_mutex_.unlock();
+            binder_.Release();
+            return;
+        }
         if (!scan.Data().empty() || !fromUser) {
             scan.ClearContext();
             render_mutex_.unlock();
+            if (!scan.Context()) {
+                //Setup3DR failed again inside ClearContext and reported it
+                binder_.Release();
+                return;
+            }
 
             if (fromUser) {
                 while (true) {
@@ -516,8 +557,12 @@ namespace oc {
                 pair.first = p.first;
                 pair.second = new Tango3DR_Mesh();
                 ret = Tango3DR_extractMeshSegment(scan.Context(), pair.first.indices, pair.second);
-                if (ret != TANGO_3DR_SUCCESS)
-                    exit(EXIT_SUCCESS);
+                if (ret != TANGO_3DR_SUCCESS) {
+                    //skip this block, keep the rest of the model
+                    Errors::Report("Tango3DR_extractMeshSegment", ret);
+                    delete pair.second;
+                    continue;
+                }
                 toAdd.push_back(pair);
             }
 
@@ -534,6 +579,6 @@ namespace oc {
         event_mutex_.unlock();
 
         render_mutex_.unlock();
-        binder_mutex_.unlock();
+        binder_.Release();
     }
 }

@@ -108,6 +108,18 @@ Select-String -Path logcat_full.txt -Pattern "spherical_rectifier" | Measure-Obj
 python tools\mesh_stats.py <baseline>.obj <new>.obj
 ```
 
+Stability checks (step 3): sample the app's thread count and memory while it runs. The script only
+reads `/proc` and `dumpsys`; it never touches the app.
+
+```powershell
+powershell -ExecutionPolicy Bypass -File tools\phone_stats.ps1 -Serial <serial> -Count 60 -Interval 5 -Out scans\<timestamp>\stats.csv
+```
+
+Columns: PID, threads (`/proc/<pid>/task`), threads named `3dr-worker` (the reconstruction worker
+plus the 7 pool threads Tango3DR creates from it, so 8 while scanning), `service-*` threads, TOTAL PSS
+in kB. A healthy scan has a flat thread count; a leak shows as a count that grows with every frame.
+Crash/ANR check on the log: `Select-String -Path logcat_full.txt -Pattern "FATAL EXCEPTION|Fatal signal|ANR in com.lvonasek"`.
+
 `tools/mesh_stats.py` reports triangles, connected components after welding vertices (0.5 mm),
 the share of open (boundary) edges, non-manifold edges, area, and a texture-sharpness measure
 (variance of the Laplacian over used texels) per texture. Scans go to `scans/<timestamp>/`, which is
@@ -278,7 +290,7 @@ the original 2022 GitHub release (ARCore SDK 1.31, private depth mode 4):
 - The second scan covers a 2.6× larger area, so the geometry and texture numbers are not a like-for-like
   comparison; they show no regression, not an improvement.
 - A 363-byte `null.png` appeared in `Documents/3D Live Scanner/` after the scan (not seen with the old
-  release); not investigated.
+  release). Cause found in step 3 (see below): opening a model folder from an earlier install.
 - USB to this phone drops often (Windows loses the device); `adb pull` may need retries.
 
 ### Phone test, 2026-12-06: step 2 (camera-only depth and texture), S20 FE
@@ -347,3 +359,66 @@ Other measurements:
 - Fixed focus produced fewer new depth frames than autofocus in these short runs (3.9 vs 8.7/s),
   but motion was not controlled between runs, so this is not conclusive.
 - The scanning hint was shown for 12 of 73 s in the step 2 scan ("little depth" 10 s, "too fast" 2 s).
+
+### Step 3 "stability" (branch `claude/step3-stability-bcf86c`)
+
+What changed (details in the commit messages):
+
+- **Threading.** One persistent reconstruction thread `3dr-worker` (`common/thread/worker.h`) instead
+  of a new pthread per frame; the frame lock `Reconstruction::binder_` is an `oc::FrameToken` (binary
+  semaphore) that the GL thread takes and the worker gives back, instead of a `std::mutex` unlocked on
+  another thread (undefined behaviour). Pose correction no longer leaks a thread per frame. When the
+  worker is busy the GL thread still skips the frame without waiting.
+- **Errors.** `exit(EXIT_SUCCESS)` in `common/tango/scan.cc` and `common/thread/reconstr.cc` became
+  `oc::Errors::Report` (`common/thread/errors.h`): logged with tag `arcore_app`, shown in the status
+  line for 10 s as `ERROR <call> (<code>)`, readable once from Java with `JNI.takeError()`. After
+  save/post-processing, `Service` stores it and FileManager shows it as a toast. Still exiting:
+  `common/tango/texturize.cc` and `common/gl/renderer.cc:90` (step 2's files).
+- **Deliberate process restarts.** `System.exit(0)` between screens is kept: all native state lives in
+  `static oc::App app` (app.cc), and each flow ends by storing the next step in the preferences
+  (`Service.SERVICE_RUNNING` negative, `SERVICE_LINK`) and restarting; `FileManager.onResume`
+  continues from there. Sites: `Service.finish/forceState`, `Main` (back, pause in viewer mode, save
+  paths, storage dialog), `FileManager` (back while busy, cancel), `Initializator`,
+  `AbstractActivity.getPath` (after migration). Removing them needs a native `App::Reset()` first.
+- **libpng 1.6.59** (was 1.6.15, CVE-2015-8126). Check: `Select-String third_party\libpng\png.h -Pattern
+  'PNG_LIBPNG_VER_STRING "'` gives `1.6.59`; `lib3dscanner.so` contains `libpng version 1.6.59` and
+  `png_init_filter_functions_neon`. Built from source with the NEON code on arm64. libjpeg-turbo now
+  uses its arm64 NEON code (`JSIMD_FORCENONE=1` turns it off).
+- **Image I/O** (`common/data/image.cc`): correct extension check (any case), PNG through libpng's
+  simplified API (all colour types, no overflow), every file/codec call checked, unreadable images
+  become a 1x1 magenta placeholder, no shared globals.
+- **Delaunay:** the bundled copy is the 2018/2019 MIT code (see `third_party/delaunay/README.md`).
+- **Post-processing service:** foreground service of type `dataSync` with a notification;
+  `START_NOT_STICKY`; `Service.reset` no longer throws in a new process.
+- **Storage (minimum for targetSdk 35):** READ/WRITE_EXTERNAL_STORAGE limited to API <= 29, and
+  WRITE requested at run time on Android 8-10 (was never requested). Not done: moving `dataset/` to
+  app-specific storage and exporting models through MediaStore/SAF (see below).
+- `Compatibility.getArCoreAvailability` never sleeps on the UI thread (`checkArCoreAvailabilityAsync`).
+- `null.png`: opening a model folder written by an earlier install (unreadable under scoped storage,
+  EACCES) made the thumbnail code write a blank `null.png`; it now skips the thumbnail.
+
+Phone test, 2026-12-06 05:11-05:20 (S20 FE, debug build at a819f18; evidence in
+`scans/20261206_0511-step3/`, see its RESULTS.md):
+
+| | Result |
+|---|---|
+| crashes / ANRs | none (0 `FATAL EXCEPTION`, `Fatal signal`, `ANR in`) |
+| scan -> save -> post-process -> open | OK; post-processing 13 s in the foreground service (notification posted/removed); 101,130-vertex model opens with correct textures |
+| threads while scanning (2 min, 6 pause/record toggles, Home) | 88-93, flat |
+| threads over 3 clear + rescan cycles in one process | 87-90 |
+| `3dr-worker` threads | 8 (1 worker + Tango3DR's pool of 7), constant |
+| PSS while scanning | 365-447 MB; 391-412 MB over the rescan cycles (no growth) |
+| null.png repro | fixed (log "No thumbnail ... no readable mtllib", file untouched) |
+
+Known issues left:
+
+- `libEGL: call to OpenGL ES API with no current context` comes from ARCore (`ArSession_pause` on the
+  UI thread in `Main.onPause`) and from Tango3DR texturing in the post-processing thread (inside
+  `TangoTexturize::Process`). Both are harmless; the first goes away if Main pauses AR on the GL thread.
+- Models written by another install (another signature, or the old release) cannot be read on
+  Android 11+ (EACCES): the app shows its "Android bug" dialog. Reading them needs the Storage Access
+  Framework (the user picks the folder once).
+- Not tested on the phone: backgrounding *during* post-processing (the service is in the foreground
+  state, so it should survive), a native Tango3DR error, the release APK.
+- PNG texture loading in the debug build: about 0.55 s per 2048x2048 texture (old reader about 0.28 s);
+  not measured in a release build.

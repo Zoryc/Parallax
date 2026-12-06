@@ -30,7 +30,8 @@ namespace oc {
         void UpdateTexture();
         void UpdateYUV(unsigned char* src0, unsigned char* src1, int w, int h, int scale);
         void UpsideDown();
-        void Write(std::string filename);
+        /** Writes .jpg/.png/.edg by extension (any case); false on error. */
+        bool Write(std::string filename);
 
         void DrawCircle(int cx, int cy, int radius, glm::ivec4 color);
         void DrawLine(int x1, int y1, int x2, int y2, glm::ivec4 color);
@@ -45,17 +46,17 @@ namespace oc {
         std::string GetName() { return name; }
         long GetTexture() { return texture; }
 
-        static void JPG2YUV(std::string filename, unsigned char* data, int width, int height);
-        static void YUV2JPG(unsigned char* data, int width, int height, std::string filename, bool gray);
+        /** Decodes a JPEG of exactly width x height into NV21-like YUV; false on error. */
+        static bool JPG2YUV(std::string filename, unsigned char* data, int width, int height);
         static std::vector<unsigned int> TexturesToDelete();
 
     private:
         bool ClipTest(double p, double q, double &t1, double &t2);
 
-        void ReadJPG(std::string filename);
-        void ReadPNG(std::string filename);
-        void WriteJPG(std::string filename);
-        void WritePNG(std::string filename);
+        bool ReadJPG(std::string filename);
+        bool ReadPNG(std::string filename);
+        bool WriteJPG(std::string filename);
+        bool WritePNG(std::string filename);
 
         int instances;
         int width;

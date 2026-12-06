@@ -1,6 +1,7 @@
 #ifndef THREAD_RECONSTRUCTION_H
 #define THREAD_RECONSTRUCTION_H
 
+#include <atomic>
 #include <mutex>
 
 #include <data/dataset.h>
@@ -8,7 +9,9 @@
 #include <tango/retango.h>
 #include <tango/scan.h>
 #include <tango/texturize.h>
+#include <thread/errors.h>
 #include <thread/scene.h>
+#include <thread/worker.h>
 
 #include <opencv2/core.hpp>
 #include <opencv2/features2d.hpp>
@@ -37,7 +40,11 @@ namespace oc {
         void Setup(double res, double dmin, double dmax, int noise, bool holesFilling,
                    bool poseCorrection, bool distortion, bool clearing, std::string dataset_path);
         void SetPhotoMode(bool on);
+        /** Runs one frame job on the worker. Call with binder_ taken; the job gives
+         *  it back when it ends (or Start does, if the frame has to be dropped). */
         void Start(ReconstructionThread thread);
+        /** Body of a frame job, on the worker thread. Gives binder_ back. */
+        void RunJob(ReconstructionThread thread);
         void Undo(bool fromUser, bool applyTextures);
 
     public:
@@ -47,13 +54,19 @@ namespace oc {
         Scene scene;
         TangoScan scan;
         TangoTexturize texturize;
-        //mutexes
-        std::mutex binder_mutex_;
+        //synchronisation
+        // binder_: the right to use the frame_* fields, the Tango3DR context and the
+        // dataset. Taken by the GL thread for a frame and given back by the worker
+        // (see FrameToken); everybody else takes and gives it back on one thread.
+        // Lock order: binder_, then render_mutex_, then event_mutex_.
+        FrameToken binder_;
         std::mutex render_mutex_;
         std::mutex event_mutex_;
-        pthread_t threadId;
+        // One persistent reconstruction thread; binder_ keeps it to one frame job at a time.
+        // Never deleted (see Worker).
+        Worker* worker_;
         //frame data
-        clock_t start;
+        clock_t start = 0;
         glm::mat4 frame_calibration;
         std::vector<float> frame_distortion;
         glm::mat4 frame_viewmat;
@@ -68,14 +81,14 @@ namespace oc {
         bool t3dr_is_running_;
         //tracking
         std::string event_;
-        bool jumped;
-        bool paused;
-        bool tracked;
-        bool lost;
+        std::atomic<bool> jumped;
+        std::atomic<bool> paused;
+        std::atomic<bool> tracked;
+        std::atomic<bool> lost;
         char pose_feedback[1024];
         //pose correction
         Selector selector;
-        GLRenderer* renderer;
+        GLRenderer* renderer = nullptr;
         Image* rendered_depth = 0;
         Image* rendered_image = 0;
         Image* request_image = 0;

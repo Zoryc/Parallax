@@ -12,7 +12,7 @@ LOCAL_C_INCLUDES := \
                     $(PROJECT_ROOT)/third_party/delaunay/ \
                     $(PROJECT_ROOT)/third_party/glm/ \
                     $(PROJECT_ROOT)/third_party/libjpeg-turbo/include/ \
-                    $(PROJECT_ROOT)/third_party/libpng/include/ \
+                    $(PROJECT_ROOT)/third_party/libpng/ \
                     $(PROJECT_ROOT)/third_party/opencv/include/ \
                     $(PROJECT_ROOT)/common/
 
@@ -43,6 +43,7 @@ LOCAL_SRC_FILES := ../../../../../common/arcore/arcore.cc \
                    ../../../../../common/tango/texturize.cc \
                    ../../../../../common/thread/reconstr.cc \
                    ../../../../../common/thread/scene.cc \
+                   ../../../../../common/thread/worker.cc \
                    app.cc \
                    renderer.cc
 

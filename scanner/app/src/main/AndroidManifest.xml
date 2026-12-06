@@ -6,8 +6,14 @@
     <uses-permission android:name="android.permission.CAMERA" />
     <uses-feature android:name="android.hardware.camera" android:required="false" />
     <uses-permission android:name="android.permission.INTERNET" />
-    <uses-permission android:name="android.permission.READ_EXTERNAL_STORAGE" />
-    <uses-permission android:name="android.permission.WRITE_EXTERNAL_STORAGE" />
+    <!-- Shared storage (Documents/3D Live Scanner) needs these only up to Android 10;
+         from Android 11 the app reads and writes its own files there without them. -->
+    <uses-permission android:name="android.permission.READ_EXTERNAL_STORAGE" android:maxSdkVersion="29" />
+    <uses-permission android:name="android.permission.WRITE_EXTERNAL_STORAGE" android:maxSdkVersion="29" />
+    <!-- Saving / post-processing runs as a foreground service (ui.Service). -->
+    <uses-permission android:name="android.permission.FOREGROUND_SERVICE" />
+    <uses-permission android:name="android.permission.FOREGROUND_SERVICE_DATA_SYNC" />
+    <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
     <uses-feature android:glEsVersion="0x00020000" android:required="true" />
     <uses-feature android:name="android.hardware.camera.ar" android:required="true" />
     <uses-feature android:name="com.google.ar.core.depth" android:required="false" />
@@ -72,7 +78,9 @@
         <activity android:configChanges="orientation|screenSize" android:launchMode="singleTop" android:name="com.lvonasek.arcore3dscanner.sketchfab.Uploader"/>
         <activity android:configChanges="orientation|screenSize" android:launchMode="singleTop" android:name="com.lvonasek.arcore3dscanner.ui.FileManager"/>
         <activity android:configChanges="orientation|screenSize" android:launchMode="singleTop" android:name="com.lvonasek.arcore3dscanner.ui.Uploader"/>
-        <service android:name="com.lvonasek.arcore3dscanner.ui.Service"/>
+        <service android:name="com.lvonasek.arcore3dscanner.ui.Service"
+            android:exported="false"
+            android:foregroundServiceType="dataSync"/>
 
         <activity android:configChanges="orientation|screenSize" android:launchMode="singleTop" android:name="com.lvonasek.arcore3dscanner.sketchfab.OAuth"
             android:exported="true">

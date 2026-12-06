@@ -15,22 +15,25 @@ namespace oc {
         TangoScan();
         ~TangoScan();
         void Add(GridIndex index, Tango3DR_Mesh* mesh) { meshes[index] = mesh; }
-        std::vector<std::pair<GridIndex, Tango3DR_Mesh*> > Added() { return added; };
+        const std::vector<std::pair<GridIndex, Tango3DR_Mesh*> >& Added() const { return added; }
         void Clear();
         void ClearContext();
         void ClearGeometry();
         void ClearLast() { lastMerged.clear(); }
-        std::vector<Component> Components() { return components; }
+        const std::vector<Component>& Components() const { return components; }
         Tango3DR_ReconstructionContext Context() { return context; }
-        std::unordered_map<GridIndex, Tango3DR_Mesh*, GridIndexHasher> Data() { return meshes; }
+        // const& (review P2): the map used to be copied for every frame drawn
+        const std::unordered_map<GridIndex, Tango3DR_Mesh*, GridIndexHasher>& Data() const { return meshes; }
         void Delete(std::vector<GridIndex>& toDelete);
         std::string DebugInfo();
         std::vector<Mesh> Export();
-        std::vector<GridIndex> Last() { return lastMerged; }
+        const std::vector<GridIndex>& Last() const { return lastMerged; }
         void Merge();
         void Merge(std::vector<std::pair<GridIndex, Tango3DR_Mesh *> >& data);
         void Reset3DR(double res, double dmin, double dmax, int noise, bool clearing = true);
-        void Setup3DR(double res, double dmin, double dmax, int noise, bool clearing = true);
+        /** Creates the Tango3DR context; on failure reports it (Errors) and leaves
+         *  Context() null, which Update and the callers check. */
+        bool Setup3DR(double res, double dmin, double dmax, int noise, bool clearing = true);
         float Resolution() { return (float)res_; }
         bool Update(Retango* depth, double timestamp, Tango3DR_Pose* t3dr_depth_pose,
                     Tango3DR_ImageBuffer* t3dr_image, Tango3DR_Pose* t3dr_image_pose,
@@ -42,7 +45,7 @@ namespace oc {
 
         std::vector<std::pair<GridIndex, Tango3DR_Mesh*> > added;
         std::vector<Component> components;
-        Tango3DR_ReconstructionContext context;
+        Tango3DR_ReconstructionContext context = nullptr;
         std::vector<GridIndex> lastMerged;
         std::unordered_map<GridIndex, Tango3DR_Mesh*, GridIndexHasher> meshes;
         std::map<std::string, Edge> xorEdges;

@@ -6,6 +6,7 @@
 #include "data/image.h"
 #include "gl/camera.h"
 #include "tango/texturize.h"
+#include "thread/errors.h"
 namespace oc {
 
     namespace {
@@ -225,7 +226,11 @@ namespace oc {
             event = ss.str();
 
             image.timestamp = 0;
-            Image::JPG2YUV(dataset->GetFileName(frames[i], ".jpg"), image.data, width, height);
+            if (!Image::JPG2YUV(dataset->GetFileName(frames[i], ".jpg"), image.data, width, height)) {
+                //unreadable frame: skip it instead of texturing with the previous frame's data
+                Errors::Report("JPG2YUV", frames[i]);
+                continue;
+            }
             Tango3DR_Pose t3dr_image_pose = Extract3DRPose(dataset->ReadPose(frames[i])[COLOR_CAMERA]);
             t3dr_image_pose.translation[0] *= scale;
             t3dr_image_pose.translation[1] *= scale;

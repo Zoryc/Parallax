@@ -246,6 +246,11 @@ class FileAdapter extends BaseAdapter
         }
         if (thumbFile != null && thumbFile.exists() && thumbFile.length() >= 1024) {
           Bitmap bitmap = BitmapFactory.decodeFile(thumbFile.getAbsolutePath());
+          if (bitmap == null) {
+            // unreadable (e.g. written by an earlier install: EACCES under scoped
+            // storage) or corrupt: keep the default icon
+            return;
+          }
           int w = bitmap.getWidth();
           int h = bitmap.getHeight();
           int o = (Math.max(w, h) - Math.min(w, h)) / 2;

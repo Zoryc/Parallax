@@ -8,6 +8,7 @@ import android.content.pm.ResolveInfo;
 import android.hardware.camera2.CameraCharacteristics;
 import android.hardware.camera2.CameraManager;
 import android.os.Build;
+import android.os.Looper;
 import android.os.SystemClock;
 import android.util.Log;
 
@@ -27,27 +28,96 @@ public class Compatibility {
     /** Set once checkAvailability has given a definite (non-transient) "supported" answer. */
     private static volatile boolean sArCoreDeviceSupported = false;
 
+    /** Last non-transient answer of checkAvailability, or null before the first one. */
+    private static volatile ArCoreApk.Availability sArCoreAvailability = null;
+
+    private static boolean isMainThread() {
+        return Looper.myLooper() == Looper.getMainLooper();
+    }
+
     /**
-     * ArCoreApk.checkAvailability, waiting up to ~2 s while ARCore is still checking
-     * (UNKNOWN_CHECKING is transient: the first call on a cold start often returns it).
+     * ArCoreApk.checkAvailability. On a background thread it waits up to ~2 s while
+     * ARCore is still checking (UNKNOWN_CHECKING is transient: the first call on a cold
+     * start often returns it). On the UI thread it never waits: it asks once and, if the
+     * answer is transient, returns the last definite answer if there is one. Call
+     * {@link #checkArCoreAvailabilityAsync} first so the UI thread gets a definite answer.
      */
     public static ArCoreApk.Availability getArCoreAvailability(Context context) {
         ArCoreApk.Availability availability = ArCoreApk.Availability.UNKNOWN_ERROR;
+        boolean mainThread = isMainThread();
         try {
             long deadline = SystemClock.uptimeMillis() + 2000;
             availability = ArCoreApk.getInstance().checkAvailability(context);
-            while (availability.isTransient() && SystemClock.uptimeMillis() < deadline) {
+            while (!mainThread && availability.isTransient() && SystemClock.uptimeMillis() < deadline) {
                 SystemClock.sleep(100);
                 availability = ArCoreApk.getInstance().checkAvailability(context);
             }
         } catch (Exception e) {
             Log.e(TAG, "ArCoreApk.checkAvailability failed", e);
         }
+        if (availability.isTransient() && (sArCoreAvailability != null)) {
+            availability = sArCoreAvailability;
+        } else if (!availability.isTransient()) {
+            sArCoreAvailability = availability;
+        }
         if (availability.isSupported()) {
             sArCoreDeviceSupported = true;
         }
-        Log.i(TAG, "ARCore availability: " + availability);
+        Log.i(TAG, "ARCore availability: " + availability + (mainThread ? " (UI thread)" : ""));
         return availability;
+    }
+
+    /** Set after the first background check, even if ARCore never gave a definite answer. */
+    private static volatile boolean sCheckedInBackground = false;
+
+    /**
+     * True once a definite ARCore availability is known (so UI-thread calls are exact),
+     * or once a background check has run (if ARCore still says "checking" after ~2 s,
+     * callers go on with that answer instead of checking again forever).
+     */
+    public static boolean isArCoreAvailabilityKnown() {
+        return (sArCoreAvailability != null) || sCheckedInBackground;
+    }
+
+    private static final Object sCheckLock = new Object();
+    private static boolean sChecking = false;
+    private static Activity sPendingActivity = null;
+    private static Runnable sPendingDone = null;
+
+    /**
+     * Runs the (up to ~2 s) availability check on a background thread, then runs
+     * onDone on the UI thread of the activity (unless it is finishing by then). Only one
+     * check runs at a time: a call while one is running replaces the pending callback,
+     * so repeated onResume calls run onDone once, for the latest activity.
+     */
+    public static void checkArCoreAvailabilityAsync(Activity activity, Runnable onDone) {
+        synchronized (sCheckLock) {
+            sPendingActivity = activity;
+            sPendingDone = onDone;
+            if (sChecking)
+                return;
+            sChecking = true;
+        }
+        Context app = activity.getApplicationContext();
+        new Thread(() -> {
+            getArCoreAvailability(app);
+            sCheckedInBackground = true;
+            Activity target;
+            Runnable done;
+            synchronized (sCheckLock) {
+                target = sPendingActivity;
+                done = sPendingDone;
+                sPendingActivity = null;
+                sPendingDone = null;
+                sChecking = false;
+            }
+            if ((target != null) && (done != null)) {
+                target.runOnUiThread(() -> {
+                    if (!target.isFinishing() && !target.isDestroyed())
+                        done.run();
+                });
+            }
+        }, "arcore-availability").start();
     }
 
     /**
