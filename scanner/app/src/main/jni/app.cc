@@ -1080,6 +1080,15 @@ Java_com_lvonasek_arcore3dscanner_main_JNI_getEvent(JNIEnv* env, jclass) {
 }
 
 JNIEXPORT jbyteArray JNICALL
+Java_com_lvonasek_arcore3dscanner_main_JNI_recentErrorBytes(JNIEnv* env, jclass) {
+  std::string message = oc::Errors::Recent(10);
+  jbyteArray bytes = env->NewByteArray((jsize) message.length());
+  if (bytes == nullptr) return nullptr;
+  env->SetByteArrayRegion(bytes, 0, (jsize) message.length(), reinterpret_cast<const jbyte*>(message.c_str()));
+  return bytes;
+}
+
+JNIEXPORT jbyteArray JNICALL
 Java_com_lvonasek_arcore3dscanner_main_JNI_takeErrorBytes(JNIEnv* env, jclass) {
   std::string message = oc::Errors::Take();
   jbyteArray bytes = env->NewByteArray((jsize) message.length());

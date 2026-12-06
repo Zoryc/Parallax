@@ -307,7 +307,6 @@ namespace oc {
     std::string Reconstruction::GetEvent() {
         event_mutex_.lock();
         std::string output = event_;
-        std::string error = Errors::Recent(10);
         if (strlen(pose_feedback) > 0)
             output = pose_feedback;
 
@@ -317,8 +316,6 @@ namespace oc {
             output = texturize.GetEvent();
         if (!GLSL::GetError().empty())
             output = GLSL::GetError();
-        if (!error.empty())
-            output = output.empty() ? error : error + "\n" + output;
         if (output.empty()) {
             //output = depth.DBG() + scan.DebugInfo();
         }

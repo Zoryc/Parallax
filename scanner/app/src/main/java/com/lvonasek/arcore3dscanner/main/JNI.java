@@ -82,6 +82,9 @@ public class JNI
   // Last native error ("ERROR <call> (<code>)") and clears it; empty if there was none
   private static native byte[] takeErrorBytes();
 
+  // Last native error if it is less than 10 s old (does not clear it); empty otherwise
+  private static native byte[] recentErrorBytes();
+
   // Scan size
   public static native int getScanSize();
 
@@ -154,6 +157,12 @@ public class JNI
       if (event.startsWith("MT_"))
         event = "";
     }
+    // The native error goes on its own line after the event, so the MT_ filtering
+    // above still sees the event text first.
+    byte[] errorBytes = recentErrorBytes();
+    String error = errorBytes == null ? "" : new String(errorBytes);
+    if (!error.isEmpty())
+      event = event.isEmpty() ? error : event + "\n" + error;
     return event;
   }
 }

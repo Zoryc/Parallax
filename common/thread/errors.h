@@ -16,9 +16,9 @@ namespace oc {
      * The code used to call exit(EXIT_SUCCESS) on any Tango3DR error, so the app
      * vanished with status 0 and no message. Call Errors::Report instead and carry on
      * (skip the frame or block, return false): the error is logged at once, shown in
-     * the scan / post-processing status line for a few seconds (Reconstruction::GetEvent
-     * puts "ERROR <what> (<code>)" in front of the other events), and Java can read and
-     * clear the last one with JNI.takeError().
+     * the scan / post-processing status line for 10 s (JNI.getEvent adds
+     * "ERROR <what> (<code>)" on its own line after the event text, from Recent), and
+     * Java can read and clear the last one with JNI.takeError().
      *
      * Header-only so every module (and the Linux tools) can use it without build changes.
      */
