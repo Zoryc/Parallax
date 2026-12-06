@@ -97,14 +97,17 @@ namespace oc {
             return "";
         }
 
-        /** Texture colour at a UV (OBJ convention: v = 1 is the first image row). */
+        /** Texture colour at a UV (OBJ convention: v = 1 is the top of the picture). Image
+         *  keeps PNG rows top first but JPEG rows bottom first (ReadJPG decodes with
+         *  TJFLAG_BOTTOMUP), so the row depends on the format. */
         glm::vec3 Sample(Image* image, const glm::vec2& uv) {
             if (!image || (image->GetWidth() <= 0) || (image->GetHeight() <= 0))
                 return glm::vec3(200);
             int w = image->GetWidth(), h = image->GetHeight();
             float u = std::isfinite(uv.x) ? uv.x : 0, v = std::isfinite(uv.y) ? uv.y : 0;
+            bool bottomUp = image->GetExtension() == "jpg";
             int x = glm::clamp((int)(u * w), 0, w - 1);
-            int y = glm::clamp((int)((1.0f - v) * h), 0, h - 1);
+            int y = glm::clamp((int)((bottomUp ? v : 1.0f - v) * h), 0, h - 1);
             glm::ivec4 c = image->GetColorRGBA(x, y);
             return glm::vec3(c.r, c.g, c.b);
         }

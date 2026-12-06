@@ -1,6 +1,8 @@
 #include "data/dataset.h"
 #include "gl/opengl.h"
+#include "thread/errors.h"
 #include <algorithm>
+#include <cerrno>
 #include <cstdlib>
 #include <cstring>
 #include <memory>
@@ -83,14 +85,26 @@ namespace oc {
         return ok;
     }
 
-    void Dataset::WriteAsync(const std::string& filename, std::string bytes) {
+    bool Dataset::WriteFileReported(const std::string& filename, const void* data, size_t size) {
+        if (WriteFile(filename, data, size))
+            return true;
+        //the scan goes on, but the user should know the dataset is incomplete
+        Errors::Report("dataset write", errno);
+        return false;
+    }
+
+    void Dataset::WriteAsync(const std::string& filename, std::string bytes, std::function<void(bool)> done) {
         if (sync_) {
-            WriteFile(filename, bytes.data(), bytes.size());
+            bool ok = WriteFileReported(filename, bytes.data(), bytes.size());
+            if (done) done(ok);
             return;
         }
         // the lambda owns the bytes: the caller's data may change or be freed at once
         auto shared = std::make_shared<std::string>(std::move(bytes));
-        Post([filename, shared] { WriteFile(filename, shared->data(), shared->size()); });
+        Post([filename, shared, done] {
+            bool ok = WriteFileReported(filename, shared->data(), shared->size());
+            if (done) done(ok);
+        });
     }
 
     std::string Dataset::GetFileName(int index, std::string extension) {
@@ -123,6 +137,15 @@ namespace oc {
         }
 
         return output;
+    }
+
+    bool Dataset::HasPose(int index) {
+        Flush();
+        FILE* file = fopen(GetFileName(index, ".mat").c_str(), "r");
+        if (!file)
+            return false;
+        fclose(file);
+        return true;
     }
 
     std::vector<glm::mat4> Dataset::ReadPose(int index) {
@@ -170,7 +193,7 @@ namespace oc {
     void Dataset::WriteDistortion(const std::vector<float>& data) {
         // Called for every fused frame with the same values (ARCore reports none): write
         // only when it changes.
-        if (distortion_written && (data == written_distortion))
+        if (distortion_written && (data == written_distortion) && !distortion_failed_)
             return;
         std::ostringstream ss;
         char buffer[64];
@@ -180,7 +203,10 @@ namespace oc {
             snprintf(buffer, sizeof(buffer), "%f\n", value);
             ss << buffer;
         }
-        WriteAsync(dataset + "/distortion.txt", ss.str());
+        //remembered at once (so it is not queued again for every frame), but written again
+        //if the queued write fails (distortion_failed_, set by the writer)
+        distortion_failed_ = false;
+        WriteAsync(dataset + "/distortion.txt", ss.str(), [this](bool ok) { if (!ok) distortion_failed_ = true; });
         written_distortion = data;
         distortion_written = true;
     }
@@ -220,7 +246,7 @@ namespace oc {
         // (PostWait could block the frame), write directly.
         char buffer[64];
         int size = snprintf(buffer, sizeof(buffer), "%f\n", yaw);
-        WriteFile(dataset + "/rotation.txt", buffer, (size_t)std::max(0, size));
+        WriteFileReported(dataset + "/rotation.txt", buffer, (size_t)std::max(0, size));
     }
 
     Tango3DR_PointCloud Dataset::ReadPointCloud(int index) {

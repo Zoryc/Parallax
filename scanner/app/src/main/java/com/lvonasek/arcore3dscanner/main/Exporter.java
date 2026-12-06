@@ -18,17 +18,31 @@ public class Exporter
   public static final String EXT_DATASET = FILE_EXT[0];
   public static final String EXT_OBJ = FILE_EXT[1];
   public static final String EXT_PLY = FILE_EXT[2];
+  /** glTF binary export of an OBJ model, kept inside the model's folder (not a model type). */
+  public static final String EXT_GLB = ".glb";
 
   public static final int EXPORT_TYPE_FLOORPLAN = -100;
   public static final int EXPORT_TYPE_POINTCLOUD = -200;
 
   public static String compressModel(File model2share) {
     ArrayList<String> filesToZip = new ArrayList<>();
+    boolean objModel = model2share.getName().endsWith(EXT_OBJ);
     for (String s : model2share.list()) {
       File f = new File(model2share, s);
-      if (!f.isDirectory()) {
-        filesToZip.add(f.getAbsolutePath());
+      if (f.isDirectory()) {
+        continue;
       }
+      //an export that was interrupted (MeshFormats writes name.tmp and renames it)
+      if (s.endsWith(".tmp")) {
+        if (f.delete())
+          Log.d(AbstractActivity.TAG, "Stale " + f + " deleted");
+        continue;
+      }
+      //the .glb/.ply exports of an OBJ model are shared on their own, not in its zip
+      if (objModel && (s.endsWith(EXT_GLB) || s.endsWith(EXT_PLY))) {
+        continue;
+      }
+      filesToZip.add(f.getAbsolutePath());
     }
 
     File zipFile = new File(AbstractActivity.getTempPath(), "upload.scan.zip");
@@ -43,46 +57,67 @@ public class Exporter
     return zipOutput;
   }
 
+  /**
+   * Moves a finished model (with its .mtl and textures) from the live dataset into
+   * Documents/3D Live Scanner as filename.obj (or .ply). Returns the saved model, or null
+   * if any file could not be moved: then the files already moved are moved back, so the
+   * model stays complete in its source folder and the caller must not delete that folder.
+   */
   public static File export(File file, String filename) {
     File file2save = null;
+    File folder = new File(AbstractActivity.getPath(false));
+    ArrayList<File[]> moves = new ArrayList<>();
 
     if (file.getAbsolutePath().endsWith(Exporter.EXT_OBJ)) {
-      file2save = new File(AbstractActivity.getPath(false), filename + Exporter.EXT_OBJ);
+      file2save = new File(folder, filename + Exporter.EXT_OBJ);
 
       //delete old files during overwrite
       try {
         if (file2save.exists())
           for (String s : Exporter.getObjResources(file2save))
-            if (new File(AbstractActivity.getPath(false), s).delete())
+            if (new File(folder, s).delete())
               Log.d(AbstractActivity.TAG, "File " + s + " deleted");
       } catch (Exception e) {
         e.printStackTrace();
       }
 
-      //move file from temp (app-specific storage) into Documents
       for (String s : Exporter.getObjResources(file.getAbsoluteFile()))
-        if (IO.move(new File(new File(file.getParent()), s), new File(AbstractActivity.getPath(false), s)))
-          Log.d(AbstractActivity.TAG, "File " + s + " saved");
-      if (IO.move(file, file2save))
-        Log.d(AbstractActivity.TAG, "Obj file " + file2save.toString() + " saved.");
-    }
-
-    if (file.getAbsolutePath().endsWith(Exporter.EXT_PLY)) {
-      file2save = new File(AbstractActivity.getPath(false), filename + Exporter.EXT_PLY);
+        moves.add(new File[] {new File(file.getParent(), s), new File(folder, s)});
+      moves.add(new File[] {file, file2save});
+    } else if (file.getAbsolutePath().endsWith(Exporter.EXT_PLY)) {
+      file2save = new File(folder, filename + Exporter.EXT_PLY);
 
       //delete old file during overwrite
       if (file2save.exists())
         file2save.delete();
+      moves.add(new File[] {file, file2save});
+    }
+    if (file2save == null)
+      return null;
 
-      //move file from temp
-      if (IO.move(file, file2save))
-        Log.d(AbstractActivity.TAG, "Ply file " + file2save.toString() + " saved.");
+    //move file from temp (app-specific storage) into Documents, all or nothing
+    ArrayList<File[]> done = new ArrayList<>();
+    for (File[] m : moves) {
+      if (!m[0].exists() && !m[0].equals(file)) {
+        Log.w(AbstractActivity.TAG, "Missing model resource " + m[0]); //e.g. an optional .mtl.png
+        continue;
+      }
+      if (IO.move(m[0], m[1])) {
+        Log.d(AbstractActivity.TAG, "File " + m[1] + " saved");
+        done.add(m);
+        continue;
+      }
+      Log.e(AbstractActivity.TAG, "Saving " + m[1] + " failed, moving the model back");
+      for (int i = done.size() - 1; i >= 0; i--)
+        if (!IO.move(done.get(i)[1], done.get(i)[0]))
+          Log.e(AbstractActivity.TAG, "Unable to move " + done.get(i)[1] + " back");
+      return null;
     }
 
     //copy GPS file
     File gpsFile = new File(file.getParent(), "position.txt");
     if (gpsFile.exists()) {
-      File newGPS = new File(AbstractActivity.getPath(false), "position.txt");
+      File newGPS = new File(folder, "position.txt");
       if (newGPS.exists()) {
         newGPS.delete();
       }

@@ -156,6 +156,9 @@
     <string name="turn_off">You can exit the app without losing data.</string>
     <string name="warning">Warning</string>
     <string name="notification_channel" tools:ignore="MissingTranslation">Saving and post-processing</string>
+    <string name="scan_not_saved" tools:ignore="MissingTranslation">The scan could not be saved to Documents/3D Live Scanner. It is kept in the app and saved again the next time the file list opens.</string>
+    <string name="scan_saved_later" tools:ignore="MissingTranslation">A scan that could not be saved before is now saved as</string>
+    <string name="texturing_failed" tools:ignore="MissingTranslation">Texturing failed. The model was saved without textures, and the scan as a dataset (.dataset) that can be processed again.</string>
     <string name="native_error" tools:ignore="MissingTranslation">The scan could not be processed completely. Technical details:</string>
     <string name="working">The app is working, please do not turn off the device and do not start another AR app.</string>
 

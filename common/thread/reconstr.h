@@ -37,6 +37,9 @@ namespace oc {
         bool InitTexturing(std::string input, bool fast);
         void PreviewChange(int frames);
         void RenderGL(glm::mat4 matrix);
+        /** GL thread: creates the pose-correction renderer (w x h render target). False if
+         *  its FBO cannot be made; pose correction is then turned off. */
+        bool EnsurePoseRenderer(int w, int h);
         void Setup(double res, double dmin, double dmax, int noise, bool holesFilling,
                    bool poseCorrection, bool distortion, bool clearing, std::string dataset_path);
         void SetPhotoMode(bool on);

@@ -62,7 +62,14 @@ public class JNI
   public static native void setTextureParams(int detail, int res, int count);
 
   // Texturize 3D model
-  public static native void texturize(byte[] input, byte[] output, boolean poisson, boolean twoPass);
+  // False: no textured model was written (the native error is in takeError()).
+  public static native boolean texturize(byte[] input, byte[] output, boolean poisson, boolean twoPass);
+
+  // Debug builds: failures to force for tests ("texturize"), from debug.scanner.fail.
+  public static native void setDebugFailures(byte[] value);
+
+  // A new EGL context was created (GPU buffers of the old one are gone).
+  public static native void onGlSurfaceCreated();
 
   // Set view on 3D view
   public static native void setView(float pitch, float yaw, float x, float y, float z, float o, boolean gyro);

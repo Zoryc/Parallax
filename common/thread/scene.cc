@@ -27,6 +27,8 @@ namespace oc {
     void Scene::SetupViewPort(int w, int h) {
         glViewport(0, 0, w, h);
         renderer = new GLRenderer();
+        //its render target is not used for the screen; a failure is reported (Errors)
+        //and Rtt/ReadRtt fall back safely
         renderer->Init(w, h, w, h);
     }
 

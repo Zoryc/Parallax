@@ -3,6 +3,7 @@
 
 #include <glm/glm.hpp>
 #include <tango_3d_reconstruction_api.h>
+#include <atomic>
 #include <functional>
 #include <string>
 #include <vector>
@@ -70,7 +71,10 @@ namespace oc {
          *  older datasets. Returns how many values were read (0 if there is no file). */
         int ReadFrameInfo(int index, double* values);
         Tango3DR_PointCloud ReadPointCloud(int index);
+        /** The frame's poses; identity matrices (and an error in the log) if its .mat is
+         *  missing: callers that fuse or texture with it check HasPose first. */
         std::vector<glm::mat4> ReadPose(int index);
+        bool HasPose(int index);
         std::vector<std::pair<GridIndex, Tango3DR_Mesh*> > ReadPreview(int index, bool empty);
         void ReadState(int& count, int& width, int& height, double& cx, double& cy, double& fx, double& fy);
         float ReadYaw();
@@ -84,10 +88,12 @@ namespace oc {
 
         /** Writes bytes to a file (on the calling thread). */
         static bool WriteFile(const std::string& filename, const void* data, size_t size);
+        /** WriteFile, and a failure goes to oc::Errors (status line, Java). */
+        static bool WriteFileReported(const std::string& filename, const void* data, size_t size);
 
     private:
         /** Queues writing these bytes to the file (or writes now in sync mode). */
-        void WriteAsync(const std::string& filename, std::string bytes);
+        void WriteAsync(const std::string& filename, std::string bytes, std::function<void(bool)> done = nullptr);
 
         std::string dataset;
         bool sync_;
@@ -96,6 +102,7 @@ namespace oc {
         // last distortion written by this object: distortion.txt is rewritten only on change
         std::vector<float> written_distortion;
         bool distortion_written = false;
+        std::atomic<bool> distortion_failed_{false};   // set on the writer thread
     };
 }
 #endif

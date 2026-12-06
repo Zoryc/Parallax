@@ -447,7 +447,7 @@ class FileAdapter extends BaseAdapter
       dialog.setItems(R.array.shares, (dialog1, which) -> {
         mContext.showProgress();
         if ((which == 3) || (which == 4)) {
-          exportModel(key, which == 3 ? ".glb" : ".ply");
+          exportModel(key, which == 3 ? Exporter.EXT_GLB : Exporter.EXT_PLY);
           return;
         }
         new Thread(() -> {
@@ -494,6 +494,9 @@ class FileAdapter extends BaseAdapter
       File obj = AbstractActivity.getModel(folder);
       String name = key.endsWith(Exporter.EXT_OBJ) ? key.substring(0, key.length() - Exporter.EXT_OBJ.length()) : key;
       File output = new File(folder.isDirectory() ? folder : folder.getParentFile(), name + extension);
+      File stale = new File(output.getAbsolutePath() + ".tmp");
+      if (stale.exists() && stale.delete())
+        android.util.Log.d(AbstractActivity.TAG, "Stale " + stale + " deleted");
       boolean ok = (obj != null) && obj.isFile() &&
               JNI.exportModel(obj.getAbsolutePath().getBytes(), output.getAbsolutePath().getBytes());
       String error = ok ? "" : JNI.takeError();
@@ -505,7 +508,7 @@ class FileAdapter extends BaseAdapter
         }
         Toast.makeText(mContext, mContext.getString(R.string.data_saved) + " " + output.getAbsolutePath(), Toast.LENGTH_LONG).show();
         Intent intent = new Intent(Intent.ACTION_SEND);
-        intent.setType(extension.equals(".glb") ? "model/gltf-binary" : "application/octet-stream");
+        intent.setType(extension.equals(Exporter.EXT_GLB) ? "model/gltf-binary" : "application/octet-stream");
         intent.putExtra(Intent.EXTRA_STREAM, FileProvider.getUriForFile(mContext, BuildConfig.APPLICATION_ID + ".provider", output));
         intent.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION);
         mContext.startActivity(Intent.createChooser(intent, mContext.getString(R.string.share_via)));

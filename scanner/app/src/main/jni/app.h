@@ -37,7 +37,14 @@ namespace oc {
         bool Save(std::string filename);
         void SaveWithTextures(std::string filename);
         void SetTextureParams(int detail, int res, int count);
-        void Texturize(std::string input, std::string output, bool poisson, bool twoPass);
+        /** Textures `input` into `output`. False (error reported via Errors) when there is
+         *  no textured output; the input model is left as it was. */
+        bool Texturize(std::string input, std::string output, bool poisson, bool twoPass);
+        /** Debug builds: failures to force for tests (debug.scanner.fail, see Main). */
+        void SetDebugFailures(const std::string& value);
+        bool DebugFailure(const char* what);
+        /** New EGL context: GPU objects of the old one are gone. */
+        void OnSurfaceCreated();
 
         bool AnimFinished();
         bool DidARJump();
@@ -86,6 +93,8 @@ namespace oc {
         // Lock order: render_mutex_ before ar_mutex_; never wait for render_mutex_ while
         // holding ar_mutex_.
         std::mutex ar_mutex_;
+        std::mutex debugMutex_;
+        std::string debugFailures_;
         double drawStatsStart = 0, drawStatsSum = 0, drawStatsMax = 0;
         int drawStatsFrames = 0;
 

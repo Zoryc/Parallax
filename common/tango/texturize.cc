@@ -158,7 +158,7 @@ namespace oc {
             //ApplyFrames and Undo use them per frame): "timestamp sharpness cx cy fx fy"
             char buffer[256];
             int size = snprintf(buffer, sizeof(buffer), "%lf %f %lf %lf %lf %lf", timestamp, value, cx, cy, fx, fy);
-            Dataset::WriteFile(tms, buffer, (size_t)std::max(0, size));
+            Dataset::WriteFileReported(tms, buffer, (size_t)std::max(0, size));
         });
 
         //save transform
@@ -223,6 +223,11 @@ namespace oc {
             event = ss.str();
 
             image.timestamp = 0;
+            if (!dataset->HasPose(frames[i])) {
+                //texturing with an identity pose would paint this frame in the wrong place
+                Errors::Report("texture frame without pose", frames[i]);
+                continue;
+            }
             if (!Image::JPG2YUV(dataset->GetFileName(frames[i], ".jpg"), image.data, width, height)) {
                 //unreadable frame: skip it instead of texturing with the previous frame's data
                 Errors::Report("JPG2YUV", frames[i]);

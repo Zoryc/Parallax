@@ -427,13 +427,27 @@ namespace oc {
         binder_.Release();
     }
 
+    bool Reconstruction::EnsurePoseRenderer(int w, int h) {
+        if (renderer)
+            return true;
+        renderer = new GLRenderer();
+        if (!renderer->Init(scene.renderer->width, scene.renderer->height, w, h)) {
+            //no render-to-texture: pose correction would compare blank images; the error
+            //is reported (Errors), fuse without pose correction from now on
+            delete renderer;
+            renderer = nullptr;
+            pose_correction = false;
+            LOGE("Pose correction off: render-to-texture not available");
+            return false;
+        }
+        return true;
+    }
+
     void Reconstruction::RenderGL(glm::mat4 view) {
         int w = request_image->GetWidth();
         int h = request_image->GetHeight();
-        if (!renderer) {
-            renderer = new GLRenderer();
-            renderer->Init(scene.renderer->width, scene.renderer->height, w, h);
-        }
+        if (!EnsurePoseRenderer(w, h))
+            return;
         glClearColor(1, 1, 1, 1);
         renderer->Rtt(true);
         glViewport(0, 0, w, h);
@@ -551,6 +565,11 @@ namespace oc {
                 ss << count + 1;
                 texturize.SetEvent(ss.str());
 
+                //a frame without its pose would be fused at the origin: leave it out
+                if (!dataset->HasPose(i)) {
+                    Errors::Report("Undo: frame without pose", i);
+                    continue;
+                }
                 //per-frame intrinsics, as the live fusion (GetCalibration) and ApplyFrames use
                 texturize.SetCalibration(scan.Context(), dataset, i, scale);
                 Tango3DR_Pose image_pose = texturize.Extract3DRPose(dataset->ReadPose(i)[COLOR_CAMERA]);

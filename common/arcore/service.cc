@@ -58,6 +58,8 @@ namespace oc {
             w = 1080;
             h = 1920;
         }
+        //a failure is reported (Errors); GetImage's GPU readback then gives blank frames,
+        //which are never fused (fused frames use the CPU image)
         renderer->Init(width, height, w, h);
     }
 

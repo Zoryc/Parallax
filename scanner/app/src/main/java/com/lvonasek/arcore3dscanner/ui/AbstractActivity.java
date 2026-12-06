@@ -19,6 +19,7 @@ import android.util.Log;
 import android.view.View;
 import android.view.WindowManager;
 
+import com.lvonasek.arcore3dscanner.BuildConfig;
 import com.lvonasek.arcore3dscanner.main.Exporter;
 import com.lvonasek.utils.Compass;
 import com.lvonasek.utils.Compatibility;
@@ -51,11 +52,13 @@ public abstract class AbstractActivity extends Activity {
   /** Application context, for the app-specific dataset directory (see getTempPath). */
   private static Context sAppContext;
   private static String sDatasetMode;
+  private static String sDebugFailures;
 
   @Override
   protected void onCreate(Bundle savedInstanceState) {
     super.onCreate(savedInstanceState);
     setAppContext(this);
+    getDebugFailures();
   }
 
   public static void setAppContext(Context context) {
@@ -395,21 +398,173 @@ public abstract class AbstractActivity extends Activity {
 
   private static synchronized String getDatasetMode() {
     if (sDatasetMode == null) {
-      sDatasetMode = "external";
-      try {
-        Process process = Runtime.getRuntime().exec(new String[] {"getprop", "debug.scanner.dataset"});
-        try (BufferedReader reader = new BufferedReader(new InputStreamReader(process.getInputStream()))) {
-          String value = reader.readLine();
-          if ((value != null) && (value.trim().equals("files") || value.trim().equals("documents")))
-            sDatasetMode = value.trim();
-        }
-        process.waitFor();
-      } catch (Exception e) {
-        Log.w(TAG, "debug.scanner.dataset not readable", e);
-      }
+      String value = getSystemProperty("debug.scanner.dataset");
+      sDatasetMode = (value.equals("files") || value.equals("documents")) ? value : "external";
       Log.i(TAG, "Live dataset in " + sDatasetMode + " storage");
     }
     return sDatasetMode;
+  }
+
+  /** An Android system property ("" if unset or unreadable), through the getprop tool. */
+  public static String getSystemProperty(String name) {
+    try {
+      Process process = Runtime.getRuntime().exec(new String[] {"getprop", name});
+      String value;
+      try (BufferedReader reader = new BufferedReader(new InputStreamReader(process.getInputStream()))) {
+        value = reader.readLine();
+      }
+      process.waitFor();
+      return value == null ? "" : value.trim();
+    } catch (Exception e) {
+      Log.w(TAG, name + " not readable", e);
+      return "";
+    }
+  }
+
+  /**
+   * Debug builds only: failures to force for recovery tests, from
+   * setprop debug.scanner.fail texturize,move,documents (read once per process).
+   * "texturize": native texturing fails; "move": IO.move fails after half of a copy;
+   * "documents": the write check of Documents/3D Live Scanner fails.
+   */
+  public static synchronized String getDebugFailures() {
+    if (sDebugFailures == null) {
+      sDebugFailures = BuildConfig.DEBUG ? getSystemProperty("debug.scanner.fail") : "";
+      IO.failMovesForTest = sDebugFailures.contains("move");
+      if (!sDebugFailures.isEmpty())
+        Log.w(TAG, "debug.scanner.fail: " + sDebugFailures);
+    }
+    return sDebugFailures;
+  }
+
+  public static boolean isDebugFailure(String what) {
+    return getDebugFailures().contains(what);
+  }
+
+  /**
+   * Whether new files can be written in Documents/3D Live Scanner. The live dataset is in
+   * app-specific storage, so the scan itself would work; but the model has to end up in
+   * Documents, and a folder there created by another install is not writable (scoped
+   * storage). Checked before a scan starts, as the old dataset location did implicitly.
+   */
+  public static boolean isDocumentsWritable() {
+    if (isDebugFailure("documents")) {
+      Log.w(TAG, "debug.scanner.fail documents: Documents treated as not writable");
+      return false;
+    }
+    File probe = new File(getPath(false), ".write_test");
+    try (java.io.FileOutputStream out = new java.io.FileOutputStream(probe)) {
+      out.write(0);
+    } catch (Exception e) {
+      Log.e(TAG, "Documents not writable: " + e);
+      return false;
+    }
+    return probe.delete() || true;
+  }
+
+  private static final String UNSAVED_PREFIX = "unsaved_";
+  private static final String UNSAVED_MARKER = ".unsaved";
+
+  /**
+   * Keeps a live dataset whose model (or the dataset itself) could not be saved to
+   * Documents: it gets a marker and is renamed to unsaved_<time> next to the live dataset
+   * (same mount, so the rename cannot half-fail), where the next scan does not delete it.
+   * FileManager saves it again (saveUnsavedScan). `what` is "model:<file name>" (the model
+   * in that directory), "modeldataset:<file name>" (the model, then the rest as a dataset:
+   * texturing failed) or "dataset:<name>". Returns false if the marker could not be written.
+   */
+  public static boolean keepUnsavedScan(File datasetDir, String what) {
+    if (what.isEmpty() && isUnsavedScan(datasetDir)) {
+      //already marked (a rename that failed before): only move it out of the way
+      String time = new java.text.SimpleDateFormat("yyyyMMdd_HHmmss", java.util.Locale.US).format(new java.util.Date());
+      return datasetDir.renameTo(new File(getDatasetRoot(), UNSAVED_PREFIX + time));
+    }
+    try (java.io.FileOutputStream out = new java.io.FileOutputStream(new File(datasetDir, UNSAVED_MARKER))) {
+      out.write(what.getBytes());
+    } catch (Exception e) {
+      Log.e(TAG, "Unable to mark " + datasetDir + " as unsaved", e);
+      return false;
+    }
+    String time = new java.text.SimpleDateFormat("yyyyMMdd_HHmmss", java.util.Locale.US).format(new java.util.Date());
+    File kept = new File(getDatasetRoot(), UNSAVED_PREFIX + time);
+    if (datasetDir.renameTo(kept))
+      Log.w(TAG, "Unsaved scan kept as " + kept);
+    else
+      Log.w(TAG, "Unsaved scan kept in " + datasetDir + " (marked)");
+    return true;
+  }
+
+  /** True if this dataset directory holds a scan that is still waiting to be saved. */
+  public static boolean isUnsavedScan(File datasetDir) {
+    return new File(datasetDir, UNSAVED_MARKER).exists();
+  }
+
+  /** Scans kept by keepUnsavedScan (including a marked live dataset). */
+  public static List<File> listUnsavedScans() {
+    List<File> output = new ArrayList<>();
+    File[] files = getDatasetRoot().listFiles();
+    if (files != null)
+      for (File f : files)
+        if (f.isDirectory() && isUnsavedScan(f) && (f.getName().startsWith(UNSAVED_PREFIX) || f.equals(getTempPath())))
+          output.add(f);
+    return output;
+  }
+
+  /**
+   * Tries again to save a kept scan into Documents. Returns the saved model or dataset
+   * folder, or null if it still fails (the scan stays kept).
+   */
+  public static File saveUnsavedScan(File dir) {
+    String what;
+    try {
+      what = new String(java.nio.file.Files.readAllBytes(new File(dir, UNSAVED_MARKER).toPath())).trim();
+    } catch (Exception e) {
+      Log.e(TAG, "Unreadable marker in " + dir, e);
+      return null;
+    }
+    String name = dir.getName().startsWith(UNSAVED_PREFIX) ? dir.getName().substring(UNSAVED_PREFIX.length()) :
+            new java.text.SimpleDateFormat("yyyyMMdd_HHmmss", java.util.Locale.US).format(new java.util.Date());
+    File marker = new File(dir, UNSAVED_MARKER);
+    if (what.startsWith("model:") || what.startsWith("modeldataset:")) {
+      boolean keepDataset = what.startsWith("modeldataset:");
+      File saved = Exporter.export(new File(dir, what.substring(what.indexOf(':') + 1)), name);
+      if (saved == null)
+        return null;
+      marker.delete();
+      if (!keepDataset)
+        deleteRecursive(dir);
+      else if (saveDataset(dir, name) == null)
+        keepUnsavedScan(dir, "dataset:" + name);
+      return saved;
+    }
+    if (what.startsWith("dataset:")) {
+      marker.delete();
+      File saved = saveDataset(dir, what.substring(8));
+      if (saved == null)
+        keepUnsavedScan(dir, what);
+      return saved;
+    }
+    return null;
+  }
+
+  /**
+   * Moves a scan dataset (directory) to Documents/3D Live Scanner/<name>.dataset, without
+   * the mesh previews (.bin, only needed while scanning). Null if the move failed (the
+   * directory is then left complete).
+   */
+  public static File saveDataset(File dir, String name) {
+    File[] files = dir.listFiles();
+    if (files != null)
+      for (File file : files)
+        if (file.getName().endsWith(".bin") && file.delete())
+          Log.d(TAG, file + " deleted");
+    File dataset = new File(getPath(false), name + Exporter.EXT_DATASET);
+    if (IO.move(dir, dataset)) {
+      Log.d(TAG, "Dataset saved as " + dataset);
+      return dataset;
+    }
+    Log.e(TAG, "Saving the dataset to " + dataset + " failed");
+    return null;
   }
 
   public static boolean hasFilesToMigrate(Context context) {

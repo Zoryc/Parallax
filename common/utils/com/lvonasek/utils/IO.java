@@ -43,33 +43,70 @@ public class IO {
         return ok;
     }
 
+    /** Set by the app in debug builds (debug.scanner.fail contains "move"): every move
+     *  that has to copy fails after copying half of its files, to test the recovery. */
+    public static volatile boolean failMovesForTest = false;
+
     /**
      * Moves a file or a directory tree. File.renameTo cannot move between the app-specific
      * storage (where the live dataset is) and Documents (a different mount on Android 11+),
-     * so this copies and deletes when the rename fails. The source is only deleted after
-     * its copy succeeded.
+     * so then everything is copied first and each copy checked (same length); the sources
+     * are deleted only after every copy succeeded. On failure the copies made so far are
+     * removed and the source is left complete. Returns false on failure.
      */
     public static boolean move(File src, File dst) {
         if (!src.exists())
             return false;
-        if (src.renameTo(dst))
+        if (!failMovesForTest && src.renameTo(dst))
             return true;
+        boolean existed = dst.exists();
+        java.util.ArrayList<File> copies = new java.util.ArrayList<>();
+        if (!copyTree(src, dst, copies)) {
+            Log.e(TAG, "Moving " + src + " to " + dst + " failed; the source is kept");
+            for (int i = copies.size() - 1; i >= 0; i--)
+                if (!copies.get(i).delete())
+                    Log.w(TAG, "Unable to remove the partial copy " + copies.get(i));
+            if (!existed && dst.isDirectory())
+                deleteRecursive(dst);
+            return false;
+        }
+        deleteRecursive(src);
+        return true;
+    }
+
+    /** Copies src to dst (recursively), records every file or directory it creates. */
+    private static boolean copyTree(File src, File dst, java.util.List<File> copies) {
         if (src.isDirectory()) {
-            if (!dst.isDirectory() && !dst.mkdirs())
-                return false;
-            boolean ok = true;
+            if (!dst.isDirectory()) {
+                if (!dst.mkdirs())
+                    return false;
+                copies.add(dst);
+            }
             File[] children = src.listFiles();
-            if (children != null)
-                for (File child : children)
-                    ok &= move(child, new File(dst, child.getName()));
-            if (ok && !src.delete())
-                Log.w(TAG, "Unable to remove " + src);
-            return ok;
+            if (children == null)
+                return false;
+            java.util.Arrays.sort(children);
+            for (int i = 0; i < children.length; i++) {
+                if (failMovesForTest && (i >= children.length / 2)) {
+                    Log.e(TAG, "debug.scanner.fail move: failing at " + children[i]);
+                    return false;
+                }
+                if (!copyTree(children[i], new File(dst, children[i].getName()), copies))
+                    return false;
+            }
+            return true;
+        }
+        if (failMovesForTest) {
+            Log.e(TAG, "debug.scanner.fail move: failing at " + src);
+            return false;
         }
         if (!copyFile(src, dst))
             return false;
-        if (!src.delete())
-            Log.w(TAG, "Unable to remove " + src);
+        copies.add(dst);
+        if (dst.length() != src.length()) {
+            Log.e(TAG, "Copy of " + src + " has " + dst.length() + " of " + src.length() + " bytes");
+            return false;
+        }
         return true;
     }
 

@@ -45,7 +45,6 @@ import com.lvonasek.utils.Compatibility;
 import com.lvonasek.utils.GPS;
 import com.lvonasek.arcore3dscanner.BuildConfig;
 
-import com.lvonasek.utils.IO;
 
 import java.io.File;
 import java.io.FileOutputStream;
@@ -176,7 +175,12 @@ public class Main extends AbstractActivity implements View.OnClickListener,
       mIgnoreSaving = true;
     } else if (!isFaceModeOn(this)) {
       m3drRunning = true;
-      deleteRecursive(getTempPath());
+      //a scan that could not be saved to Documents is kept, not deleted (FileManager
+      //saves it again); keepUnsavedScan renames it away from the live dataset
+      if (isUnsavedScan(getTempPath()))
+        keepUnsavedScan(getTempPath(), "");
+      if (!isUnsavedScan(getTempPath()))
+        deleteRecursive(getTempPath());
       getTempPath().mkdirs();
       // the live dataset of app versions before step 4 (Documents/3D Live Scanner/dataset):
       // those versions deleted it when the next scan started too
@@ -199,6 +203,14 @@ public class Main extends AbstractActivity implements View.OnClickListener,
         break;
     }
     int texture_res = 2048;
+
+    //the model must end up in Documents/3D Live Scanner: check that it can be written
+    //there before scanning (the live dataset is in app-specific storage)
+    if (!isDocumentsWritable()) {
+      showAndroidBugDialog();
+      return;
+    }
+    JNI.setDebugFailures(getDebugFailures().getBytes());
 
     String t = mToPostprocess != null ? mToPostprocess : getTempPath().getAbsolutePath();
     JNI.motionTrackingMessages = !isFaceModeOn(this);
@@ -251,8 +263,18 @@ public class Main extends AbstractActivity implements View.OnClickListener,
                       System.exit(0);
                     }
                   }
-                  JNI.texturize(i.getAbsolutePath().getBytes(), o.getAbsolutePath().getBytes(), poiss, analy);
-                  Service.finish(o.getAbsolutePath());
+                  if (JNI.texturize(i.getAbsolutePath().getBytes(), o.getAbsolutePath().getBytes(), poiss, analy)) {
+                    Service.finish(o.getAbsolutePath());
+                  } else if (mToPostprocess == null) {
+                    //texturing failed (reported): save the untextured model and keep the
+                    //scan as a dataset that can be processed again
+                    Log.e(TAG, "Texturing failed, saving the untextured model and the dataset");
+                    Service.finishKeepingDataset(i.getAbsolutePath());
+                  } else {
+                    //the dataset is already in Documents: save the untextured model
+                    Log.e(TAG, "Texturing failed, saving the untextured model");
+                    Service.finish(i.getAbsolutePath());
+                  }
                 }
               });
     } else {
@@ -835,6 +857,7 @@ public class Main extends AbstractActivity implements View.OnClickListener,
 
   @Override
   public void onSurfaceCreated(GL10 gl10, EGLConfig eglConfig) {
+    JNI.onGlSurfaceCreated();
     if(!mCameraControl.isViewMode() && !mInitialised && !mARBinded) {
       bindAR();
       mARBinded = true;
@@ -900,24 +923,10 @@ public class Main extends AbstractActivity implements View.OnClickListener,
         final String filename = dateFormat.format(date);
         File input = new File(getTempPath(), "model" + Exporter.EXT_OBJ);
         if (JNI.save(input.getAbsolutePath().getBytes())) {
-          // the mesh previews (.bin) are only needed while scanning: leave them out
-          // before the dataset is copied from app-specific storage to Documents
-          File[] files = getTempPath().listFiles();
-          if (files != null) {
-            for (File file : files) {
-              if (file.getAbsolutePath().endsWith(".bin")) {
-                if (file.delete()) {
-                  Log.d(TAG, file + " deleted");
-                }
-              }
-            }
-          }
-          File dataset = new File(getPath(false), filename + Exporter.EXT_DATASET);
-          if (IO.move(getTempPath(), dataset)) {
-            Log.d(TAG, "Dataset saved");
-          } else {
-            Log.e(TAG, "Saving the dataset to " + dataset + " failed");
-          }
+          // moved from app-specific storage to Documents, without the mesh previews;
+          // if that fails the scan is kept and FileManager saves it again
+          if (saveDataset(getTempPath(), filename) == null)
+            keepUnsavedScan(getTempPath(), "dataset:" + filename);
         }
         Service.reset(Main.this);
         System.exit(0);

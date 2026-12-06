@@ -59,6 +59,12 @@ namespace oc {
         }
     }
 
+    void App::OnSurfaceCreated() {
+        reconstruction.render_mutex_.lock();
+        blocks.Reset();
+        reconstruction.render_mutex_.unlock();
+    }
+
     void App::OnSurfaceChanged(int width, int height, bool fullhd) {
         reconstruction.render_mutex_.lock();
         if (ar) {
@@ -216,7 +222,9 @@ namespace oc {
 
                                 if (reconstruction.frame_points.empty()) {
                                     reconstruction.binder_.Release();
-                                } else if (reconstruction.pose_correction && lastFrame) {
+                                } else if (reconstruction.pose_correction && lastFrame &&
+                                           reconstruction.EnsurePoseRenderer(reconstruction.frame_image->GetWidth() / scale,
+                                                                             reconstruction.frame_image->GetHeight() / scale)) {
 
                                     //create requested image for pose correction
                                     reconstruction.request_image = reconstruction.frame_image->Downscale(scale);
@@ -224,10 +232,6 @@ namespace oc {
                                     reconstruction.AddPoses();
                                     int w = reconstruction.request_image->GetWidth();
                                     int h = reconstruction.request_image->GetHeight();
-                                    if (!reconstruction.renderer) {
-                                        reconstruction.renderer = new GLRenderer();
-                                        reconstruction.renderer->Init(reconstruction.scene.renderer->width, reconstruction.scene.renderer->height, w, h);
-                                    }
 
                                     //update projective texture
                                     if (reconstruction.request_newprojection) {
@@ -716,7 +720,7 @@ namespace oc {
         reconstruction.binder_.Release();
     }
 
-    void App::Texturize(std::string input, std::string output, bool poisson, bool twoPass) {
+    bool App::Texturize(std::string input, std::string output, bool poisson, bool twoPass) {
         LOGI("Texturize: start (poisson %d, two pass %d)", poisson, twoPass);
         reconstruction.binder_.Acquire();
         if (reconstruction.dataset) reconstruction.dataset->Flush(); //postproc/texturize.cc reads dataset files directly
@@ -727,10 +731,16 @@ namespace oc {
         auto fail = [this]() {
             reconstruction.render_mutex_.unlock();
             reconstruction.binder_.Release();
+            return false;
         };
+        //InitTexturing gives the locks back itself when it fails (or the mesh is empty)
+        if (DebugFailure("texturize")) {
+            Errors::Report("debug.scanner.fail texturize", 0);
+            return fail();
+        }
 
         if (poisson) {
-            if (!reconstruction.InitTexturing(input, true)) return;
+            if (!reconstruction.InitTexturing(input, true)) return false;
             if (!reconstruction.texturize.Process(input, false, false)) return fail();
             reconstruction.texturize.SetEvent("POISSON");
             Poisson().Process(input);
@@ -739,7 +749,7 @@ namespace oc {
 
         //texturize
         if (twoPass) {
-            if (!reconstruction.InitTexturing(input, true)) return;
+            if (!reconstruction.InitTexturing(input, true)) return false;
             if (!reconstruction.texturize.Process(output, true, false)) return fail();
 
             std::vector<int> frames;
@@ -753,11 +763,11 @@ namespace oc {
                 }
             }
 
-            if (!reconstruction.InitTexturing(output, false)) return;
+            if (!reconstruction.InitTexturing(output, false)) return false;
             reconstruction.texturize.ApplyFrames(reconstruction.dataset, frames);
             if (!reconstruction.texturize.Process(output, true, poisson)) return fail();
         } else {
-            if (!reconstruction.InitTexturing(input, false)) return;
+            if (!reconstruction.InitTexturing(input, false)) return false;
             reconstruction.texturize.ApplyFrames(reconstruction.dataset);
             if (!reconstruction.texturize.Process(output, true, poisson)) return fail();
         }
@@ -774,9 +784,7 @@ namespace oc {
         FILE* file = fopen(output.c_str(), "r");
         if (!file) {
             Errors::Report("texturize: no output model", 0);
-            reconstruction.render_mutex_.unlock();
-            reconstruction.binder_.Release();
-            return;
+            return fail();
         }
         while (true) {
             if (!fgets(buffer, 1024, file))
@@ -819,10 +827,23 @@ namespace oc {
             Errors::Report("texturize: writing the model failed", errno);
             remove(temp.c_str());
         }
-        LOGI("Texturize: done");
+        LOGI("Texturize: done (%s)", ok ? "ok" : "failed");
 
         reconstruction.render_mutex_.unlock();
         reconstruction.binder_.Release();
+        return ok;
+    }
+
+    bool App::DebugFailure(const char* what) {
+        std::lock_guard<std::mutex> lock(debugMutex_);
+        return debugFailures_.find(what) != std::string::npos;
+    }
+
+    void App::SetDebugFailures(const std::string& value) {
+        std::lock_guard<std::mutex> lock(debugMutex_);
+        debugFailures_ = value;
+        if (!value.empty())
+            LOGI("debug.scanner.fail: %s", value.c_str());
     }
 
     float App::GetDistance(float x1, float y1, float x2, float y2) {
@@ -1114,9 +1135,19 @@ Java_com_lvonasek_arcore3dscanner_main_JNI_setTextureParams(JNIEnv*, jclass, jin
     app.SetTextureParams(detail, res, count);
 }
 
-JNIEXPORT void JNICALL
+JNIEXPORT jboolean JNICALL
 Java_com_lvonasek_arcore3dscanner_main_JNI_texturize(JNIEnv* env, jclass, jbyteArray input, jbyteArray output, jboolean poisson, jboolean twoPass) {
-  app.Texturize(jbyteArray2string(env, input), jbyteArray2string(env, output), poisson, twoPass);
+  return (jboolean) app.Texturize(jbyteArray2string(env, input), jbyteArray2string(env, output), poisson, twoPass);
+}
+
+JNIEXPORT void JNICALL
+Java_com_lvonasek_arcore3dscanner_main_JNI_setDebugFailures(JNIEnv* env, jclass, jbyteArray value) {
+  app.SetDebugFailures(jbyteArray2string(env, value));
+}
+
+JNIEXPORT void JNICALL
+Java_com_lvonasek_arcore3dscanner_main_JNI_onGlSurfaceCreated(JNIEnv*, jclass) {
+  app.OnSurfaceCreated();
 }
 
 JNIEXPORT void JNICALL

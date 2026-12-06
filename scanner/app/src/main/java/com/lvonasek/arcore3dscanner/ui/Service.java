@@ -37,6 +37,8 @@ public class Service extends android.app.Service
   public static final String SERVICE_RUNNING = "service_running";
   /** Last native error of a finished job (JNI.takeError()), shown by FileManager. */
   public static final String SERVICE_ERROR = "service_error";
+  /** Texturing failed: the link is the untextured model; keep the dataset as well. */
+  public static final String SERVICE_KEEP_DATASET = "service_keep_dataset";
 
   public static final int SERVICE_NOT_RUNNING = 0;
   public static final int SERVICE_POSTPROCESS = 1;
@@ -59,6 +61,7 @@ public class Service extends android.app.Service
   public synchronized void onCreate() {
     super.onCreate();
     AbstractActivity.setAppContext(this);
+    AbstractActivity.getDebugFailures();
     service = this;
     message = "";
 
@@ -164,6 +167,24 @@ public class Service extends android.app.Service
     e.putString(SERVICE_ERROR, error);
     if (!error.isEmpty())
       Log.e(TAG, "Job finished with native error: " + error);
+  }
+
+  /** Like finish(link), and FileManager also keeps the scan's dataset (texturing failed). */
+  public static synchronized void finishKeepingDataset(String link)
+  {
+    Context context = service != null ? service : parent;
+    PreferenceManager.getDefaultSharedPreferences(context).edit().putBoolean(SERVICE_KEEP_DATASET, true).commit();
+    finish(link);
+  }
+
+  /** Whether the last job asked to keep the dataset (and clears it). */
+  public static synchronized boolean takeKeepDataset(Context context)
+  {
+    SharedPreferences pref = PreferenceManager.getDefaultSharedPreferences(context);
+    boolean keep = pref.getBoolean(SERVICE_KEEP_DATASET, false);
+    if (keep)
+      pref.edit().putBoolean(SERVICE_KEEP_DATASET, false).commit();
+    return keep;
   }
 
   public static synchronized void finish(String link)

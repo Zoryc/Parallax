@@ -32,6 +32,10 @@ namespace oc {
         void Draw(const GridIndex& index, uint64_t version, const Tango3DR_Mesh* mesh, GLRenderer* renderer);
         /** Unbinds the buffers, so later client-array draws work. Call after the Draws. */
         void Finish();
+        /** Forgets every buffer name without deleting it: call when a new EGL context was
+         *  created (onSurfaceCreated); the old context's buffers are gone with it. Prune
+         *  also compares the current context, as a second guard. */
+        void Reset();
 
         /** Statistics since the last TakeStats (for the once-per-second draw log). */
         struct Stats { int draws = 0; int uploads = 0; size_t uploadBytes = 0; size_t blocks = 0; };

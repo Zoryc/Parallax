@@ -246,6 +246,14 @@ public class FileManager extends AbstractActivity implements View.OnClickListene
     new Thread(() -> {
 
       //update file structure
+      //scans that could not be saved to Documents earlier: try again
+      for (File dir : listUnsavedScans()) {
+        File saved = saveUnsavedScan(dir);
+        runOnUiThread(() -> Toast.makeText(this, saved != null ?
+                getString(R.string.scan_saved_later) + " " + saved.getName() :
+                getString(R.string.scan_not_saved), Toast.LENGTH_LONG).show());
+      }
+
       Exporter.makeStructure(getPath(migrate));
 
       //get list of files
@@ -552,11 +560,34 @@ public class FileManager extends AbstractActivity implements View.OnClickListene
 
     new Thread(() -> {
       File file = new File(Service.getLink(FileManager.this));
+      boolean keepDataset = Service.takeKeepDataset(FileManager.this);
+      boolean later = isPostProcessLaterOn(FileManager.this);
+      File temp = new File(file.getParent());
       File file2save = Exporter.export(file, filename);
 
-      //remove temp dir
-      if (!isPostProcessLaterOn(FileManager.this))
-        deleteRecursive(new File(file.getParent()));
+      if (file2save == null) {
+        //nothing was deleted: keep the scan where the next scan does not remove it, and
+        //save it again the next time the list opens (refreshUI); a dataset that is
+        //already in Documents (post-process later) needs nothing
+        if (!later)
+          keepUnsavedScan(temp, (keepDataset ? "modeldataset:" : "model:") + file.getName());
+        Service.reset(FileManager.this);
+        runOnUiThread(() -> {
+          Toast.makeText(this, R.string.scan_not_saved, Toast.LENGTH_LONG).show();
+          refreshUI();
+        });
+        return;
+      }
+
+      //remove temp dir, or keep it as a dataset when texturing failed
+      if (!later) {
+        if (!keepDataset)
+          deleteRecursive(temp);
+        else if (saveDataset(temp, filename) == null)
+          keepUnsavedScan(temp, "dataset:" + filename);
+      }
+      if (keepDataset)
+        runOnUiThread(() -> Toast.makeText(this, R.string.texturing_failed, Toast.LENGTH_LONG).show());
 
       //finish
       Service.reset(FileManager.this);
