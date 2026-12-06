@@ -555,7 +555,7 @@ depth motion; "share" = fused / new raw depth frames over those seconds):
 | long scan, 2 min | 21b5436 | 7.5 | 6.8 | 85 % | 48 ms | 2 ms | 39 ms (writer) |
 
 - Storage: a dataset file costs about 25 ms in Documents and under 1 ms in either app-specific
-  location (point-cloud stage 30-36 ms -> 1 ms; texture-frame stage minus JPEG 54-73 ms -> 5-6 ms).
+  location (point-cloud stage 30-36 ms -> 1 ms; texture-frame stage minus JPEG 64-73 ms -> 6 ms).
   External and internal app storage cost the same; the difference in their job totals is in the
   Tango3DR and merge stages (scene size and lock waits, not I/O). External storage is the default
   because `adb pull` can read it.
@@ -591,7 +591,7 @@ Rendering (`3DScanDraw` / `3DScanDepth` fps, scanning seconds):
 | long scan (206 blocks, 109k triangles) | 29.0 | 25.2 | 83 % |
 
 The scan is drawn from GPU buffers (uploads only for changed blocks, e.g. 3 MB/s while blocks change,
-0 otherwise). The dips in the long scan (single frames of 120-660 ms in 12 of 114 s) come with the
+0 otherwise). The dips in the long scan (12 seconds below 25 fps, each with one frame of 120-660 ms) come with the
 higher fusion rate: each fused frame converts the CPU camera image on the GL thread (about 20 ms), now
 6.8 times per second instead of 2.9. Moving that conversion off the GL thread is the next step for a
 steady 30 fps.
