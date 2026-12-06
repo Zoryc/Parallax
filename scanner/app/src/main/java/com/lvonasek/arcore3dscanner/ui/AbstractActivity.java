@@ -10,6 +10,7 @@ import android.content.pm.ResolveInfo;
 import android.content.res.Resources;
 import android.graphics.Color;
 import android.net.Uri;
+import android.os.Bundle;
 import android.os.Environment;
 import android.os.Parcelable;
 import android.preference.PreferenceManager;
@@ -23,7 +24,9 @@ import com.lvonasek.utils.Compass;
 import com.lvonasek.utils.Compatibility;
 import com.lvonasek.utils.IO;
 
+import java.io.BufferedReader;
 import java.io.File;
+import java.io.InputStreamReader;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.concurrent.atomic.AtomicBoolean;
@@ -45,6 +48,20 @@ public abstract class AbstractActivity extends Activity {
   private static final ArrayList<File> toDelete = new ArrayList<>();
   private static final AtomicBoolean migrationActive = new AtomicBoolean(false);
   private static final AtomicBoolean restartApp = new AtomicBoolean(false);
+  /** Application context, for the app-specific dataset directory (see getTempPath). */
+  private static Context sAppContext;
+  private static String sDatasetMode;
+
+  @Override
+  protected void onCreate(Bundle savedInstanceState) {
+    super.onCreate(savedInstanceState);
+    setAppContext(this);
+  }
+
+  public static void setAppContext(Context context) {
+    if ((sAppContext == null) && (context != null))
+      sAppContext = context.getApplicationContext();
+  }
 
   public float convertDpToPx(float dp) {
     return dp * ((float) getResources().getDisplayMetrics().densityDpi / DisplayMetrics.DENSITY_DEFAULT);
@@ -332,11 +349,67 @@ public abstract class AbstractActivity extends Activity {
     return dir;
   }
 
+  /**
+   * The live scan dataset (per-frame JPEG, pose, point cloud, mesh preview and .tms
+   * files, plus the model written when a scan is saved).
+   *
+   * It lives in app-specific storage, not in Documents/3D Live Scanner: on Android 11+
+   * every file created in shared storage goes through the FUSE daemon and cost about
+   * 25 ms on the S20 FE, which limited the live fusion rate (docs/TESTING.md, step 4).
+   * Finished models are still moved to Documents/3D Live Scanner (Exporter.export,
+   * IO.move), so users find them where they always were.
+   *
+   * debug.scanner.dataset (read once per process) picks the location for measurements:
+   * "external" (default, getExternalFilesDir: readable over USB with adb pull),
+   * "files" (getFilesDir) or "documents" (the old location).
+   */
   public static File getTempPath() {
-    File dir = new File(getPath(false), TEMP_DIRECTORY);
-    if (dir.mkdir())
+    File dir = new File(getDatasetRoot(), TEMP_DIRECTORY);
+    if (dir.mkdirs())
       Log.d(TAG, "Directory " + dir + " created");
     return dir;
+  }
+
+  /** The dataset directory of app versions before step 4 (in Documents). */
+  public static File getLegacyTempPath() {
+    return new File(getPath(false), TEMP_DIRECTORY);
+  }
+
+  /** True for the live dataset directory, now or in an older app version. */
+  public static boolean isTempPath(File file) {
+    String path = file.getAbsolutePath();
+    return (path.compareTo(getTempPath().getAbsolutePath()) == 0) ||
+           (path.compareTo(getLegacyTempPath().getAbsolutePath()) == 0);
+  }
+
+  private static File getDatasetRoot() {
+    String mode = getDatasetMode();
+    Context context = sAppContext;
+    if ((context == null) || mode.equals("documents"))
+      return new File(getPath(false));
+    if (mode.equals("files"))
+      return context.getFilesDir();
+    File external = context.getExternalFilesDir(null);
+    return external != null ? external : context.getFilesDir();
+  }
+
+  private static synchronized String getDatasetMode() {
+    if (sDatasetMode == null) {
+      sDatasetMode = "external";
+      try {
+        Process process = Runtime.getRuntime().exec(new String[] {"getprop", "debug.scanner.dataset"});
+        try (BufferedReader reader = new BufferedReader(new InputStreamReader(process.getInputStream()))) {
+          String value = reader.readLine();
+          if ((value != null) && (value.trim().equals("files") || value.trim().equals("documents")))
+            sDatasetMode = value.trim();
+        }
+        process.waitFor();
+      } catch (Exception e) {
+        Log.w(TAG, "debug.scanner.dataset not readable", e);
+      }
+      Log.i(TAG, "Live dataset in " + sDatasetMode + " storage");
+    }
+    return sDatasetMode;
   }
 
   public static boolean hasFilesToMigrate(Context context) {

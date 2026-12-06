@@ -59,11 +59,11 @@ public class Exporter
         e.printStackTrace();
       }
 
-      //move file from temp into folder
+      //move file from temp (app-specific storage) into Documents
       for (String s : Exporter.getObjResources(file.getAbsoluteFile()))
-        if (new File(new File(file.getParent()), s).renameTo(new File(AbstractActivity.getPath(false), s)))
+        if (IO.move(new File(new File(file.getParent()), s), new File(AbstractActivity.getPath(false), s)))
           Log.d(AbstractActivity.TAG, "File " + s + " saved");
-      if (file.renameTo(file2save))
+      if (IO.move(file, file2save))
         Log.d(AbstractActivity.TAG, "Obj file " + file2save.toString() + " saved.");
     }
 
@@ -75,7 +75,7 @@ public class Exporter
         file2save.delete();
 
       //move file from temp
-      if (file.renameTo(file2save))
+      if (IO.move(file, file2save))
         Log.d(AbstractActivity.TAG, "Ply file " + file2save.toString() + " saved.");
     }
 

@@ -122,7 +122,7 @@ class FolderAdapter extends BaseAdapter
         File f = new File(getPath(), s);
         if (f.isDirectory()) {
           if (Exporter.isFolder(s)) {
-            if (f.getAbsolutePath().compareTo(mContext.getTempPath().getAbsolutePath()) != 0) {
+            if (!AbstractActivity.isTempPath(f)) {
               addItem(s);
             }
           }

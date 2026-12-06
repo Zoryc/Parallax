@@ -45,6 +45,8 @@ import com.lvonasek.utils.Compatibility;
 import com.lvonasek.utils.GPS;
 import com.lvonasek.arcore3dscanner.BuildConfig;
 
+import com.lvonasek.utils.IO;
+
 import java.io.File;
 import java.io.FileOutputStream;
 import java.text.SimpleDateFormat;
@@ -176,6 +178,10 @@ public class Main extends AbstractActivity implements View.OnClickListener,
       m3drRunning = true;
       deleteRecursive(getTempPath());
       getTempPath().mkdirs();
+      // the live dataset of app versions before step 4 (Documents/3D Live Scanner/dataset):
+      // those versions deleted it when the next scan started too
+      if (getLegacyTempPath().exists() && !getLegacyTempPath().equals(getTempPath()))
+        deleteRecursive(getLegacyTempPath());
     }
 
     int decimation = Integer.parseInt(pref.getString(getString(R.string.pref_decimation), "1"));
@@ -894,16 +900,23 @@ public class Main extends AbstractActivity implements View.OnClickListener,
         final String filename = dateFormat.format(date);
         File input = new File(getTempPath(), "model" + Exporter.EXT_OBJ);
         if (JNI.save(input.getAbsolutePath().getBytes())) {
-          File dataset = new File(getPath(false), filename + Exporter.EXT_DATASET);
-          if (getTempPath().renameTo(dataset)) {
-            Log.d(TAG, "Datased saved");
-            for (File file : dataset.listFiles()) {
+          // the mesh previews (.bin) are only needed while scanning: leave them out
+          // before the dataset is copied from app-specific storage to Documents
+          File[] files = getTempPath().listFiles();
+          if (files != null) {
+            for (File file : files) {
               if (file.getAbsolutePath().endsWith(".bin")) {
                 if (file.delete()) {
                   Log.d(TAG, file + " deleted");
                 }
               }
             }
+          }
+          File dataset = new File(getPath(false), filename + Exporter.EXT_DATASET);
+          if (IO.move(getTempPath(), dataset)) {
+            Log.d(TAG, "Dataset saved");
+          } else {
+            Log.e(TAG, "Saving the dataset to " + dataset + " failed");
           }
         }
         Service.reset(Main.this);

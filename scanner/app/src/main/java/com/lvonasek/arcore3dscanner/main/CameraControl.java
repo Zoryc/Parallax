@@ -21,6 +21,8 @@ import com.lvonasek.record.Recorder;
 import com.lvonasek.utils.Compatibility;
 import com.lvonasek.utils.GestureDetector;
 
+import com.lvonasek.utils.IO;
+
 import java.io.File;
 import java.io.FileOutputStream;
 import java.nio.IntBuffer;
@@ -389,7 +391,8 @@ public class CameraControl {
                     FileOutputStream out = new FileOutputStream(temp);
                     bitmap = Bitmap.createScaledBitmap(bitmap, 256, 256, false);
                     bitmap.compress(Bitmap.CompressFormat.PNG, 100, out);
-                    if (temp.renameTo(mMakeThumbnail)) {
+                    out.close();
+                    if (IO.move(temp, mMakeThumbnail)) {
                         File thumb = new File(mMakeThumbnail.getParent(), "thumbnail.jpg");
                         if (thumb.exists()) {
                             thumb.delete();

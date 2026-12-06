@@ -21,6 +21,8 @@ import android.widget.TextView;
 import com.lvonasek.arcore3dscanner.ui.AbstractActivity;
 import com.lvonasek.arcore3dscanner.R;
 
+import com.lvonasek.utils.IO;
+
 import java.io.File;
 import java.util.ArrayList;
 
@@ -429,10 +431,10 @@ public class Editor extends View implements Button.OnClickListener, View.OnTouch
         final File obj = new File(AbstractActivity.getTempPath(), timestamp + Exporter.EXT_OBJ);
         JNI.saveWithTextures(obj.getAbsolutePath().getBytes());
         for(String s : Exporter.getObjResources(obj.getAbsoluteFile()))
-          if (new File(AbstractActivity.getTempPath(), s).renameTo(new File(AbstractActivity.getPath(false), s)))
+          if (IO.move(new File(AbstractActivity.getTempPath(), s), new File(AbstractActivity.getPath(false), s)))
             Log.d(AbstractActivity.TAG, "File " + s + " saved");
         final File file2save = new File(AbstractActivity.getPath(false), input.getText().toString() + Exporter.EXT_OBJ);
-        if (obj.renameTo(file2save))
+        if (IO.move(obj, file2save))
           Log.d(AbstractActivity.TAG, "Obj file " + file2save.toString() + " saved.");
         mContext.runOnUiThread(() -> mProgress.setVisibility(View.GONE));
       }).start();

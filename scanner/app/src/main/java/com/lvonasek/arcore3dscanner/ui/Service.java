@@ -58,6 +58,7 @@ public class Service extends android.app.Service
   @Override
   public synchronized void onCreate() {
     super.onCreate();
+    AbstractActivity.setAppContext(this);
     service = this;
     message = "";
 

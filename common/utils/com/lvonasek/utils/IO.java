@@ -19,21 +19,58 @@ public class IO {
     private static final String TAG = "arcore_app";
 
     public static void copy(File src, File dst) {
-        try (FileInputStream in = new FileInputStream(src)) {
-            try (FileOutputStream out = new FileOutputStream(dst)) {
-                byte[] buf = new byte[1024];
-                int len;
-                while ((len = in.read(buf)) > 0) {
-                    out.write(buf, 0, len);
-                }
-                out.close();
-                in.close();
-            } catch (Exception e) {
-                e.printStackTrace();
+        if (!copyFile(src, dst))
+            Log.e(TAG, "Copying " + src + " to " + dst + " failed");
+    }
+
+    /** Copies one file; returns false (and removes a partial copy) on any error. */
+    public static boolean copyFile(File src, File dst) {
+        boolean ok = false;
+        try (FileInputStream in = new FileInputStream(src);
+             FileOutputStream out = new FileOutputStream(dst)) {
+            byte[] buf = new byte[BUFFER_SIZE];
+            int len;
+            while ((len = in.read(buf)) > 0) {
+                out.write(buf, 0, len);
             }
+            out.getFD().sync();
+            ok = true;
         } catch (Exception e) {
             e.printStackTrace();
         }
+        if (!ok && dst.exists() && !dst.delete())
+            Log.e(TAG, "Unable to remove the partial copy " + dst);
+        return ok;
+    }
+
+    /**
+     * Moves a file or a directory tree. File.renameTo cannot move between the app-specific
+     * storage (where the live dataset is) and Documents (a different mount on Android 11+),
+     * so this copies and deletes when the rename fails. The source is only deleted after
+     * its copy succeeded.
+     */
+    public static boolean move(File src, File dst) {
+        if (!src.exists())
+            return false;
+        if (src.renameTo(dst))
+            return true;
+        if (src.isDirectory()) {
+            if (!dst.isDirectory() && !dst.mkdirs())
+                return false;
+            boolean ok = true;
+            File[] children = src.listFiles();
+            if (children != null)
+                for (File child : children)
+                    ok &= move(child, new File(dst, child.getName()));
+            if (ok && !src.delete())
+                Log.w(TAG, "Unable to remove " + src);
+            return ok;
+        }
+        if (!copyFile(src, dst))
+            return false;
+        if (!src.delete())
+            Log.w(TAG, "Unable to remove " + src);
+        return true;
     }
 
     public static void deleteRecursive(File fileOrDirectory) {

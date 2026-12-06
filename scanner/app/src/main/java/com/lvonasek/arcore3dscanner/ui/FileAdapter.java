@@ -346,7 +346,7 @@ class FileAdapter extends BaseAdapter
         }
         File f = new File(getPath(), s);
         if (f.isDirectory()) {
-          if (f.getAbsolutePath().compareTo(mContext.getTempPath().getAbsolutePath()) != 0) {
+          if (!AbstractActivity.isTempPath(f)) {
             if (Exporter.isFolder(s)) {
               folders.add(s);
             }
@@ -364,7 +364,7 @@ class FileAdapter extends BaseAdapter
         }
         File f = new File(getPath(), s);
         if (f.isDirectory()) {
-          if (f.getAbsolutePath().compareTo(mContext.getTempPath().getAbsolutePath()) != 0) {
+          if (!AbstractActivity.isTempPath(f)) {
             if (s.startsWith("20")) {
               data.add(0, s);
             } else {
