@@ -162,15 +162,25 @@ namespace oc {
     }
 
     unsigned char* Image::ExtractYUVDownscaled(unsigned int s) {
+        // Output is (width / s) x (height / s), as callers tell Tango3DR. Only whole s x s
+        // blocks are read: an image smaller than s (e.g. the 1x1 placeholder of an
+        // unreadable file) or a size that is not a multiple of s no longer writes past the
+        // buffer. The buffer is never empty, so callers can always delete[] it.
+        if (s == 0) s = 1;
+        const unsigned int ow = width / s, oh = height / s;
         int yIndex = 0;
-        unsigned int uvIndex = width / s * height / s;
+        unsigned int uvIndex = ow * oh;
         int R, G, B, Y, U, V;
         int index = 0;
         bool odd = false;
-        unsigned char* output = new unsigned char[uvIndex * 2];
-        for (unsigned int y = 0; y < height; y += s) {
+        unsigned char* output = new unsigned char[uvIndex * 2 > 0 ? uvIndex * 2 : 2];
+        if (uvIndex == 0) {
+            output[0] = output[1] = 128;
+            return output;
+        }
+        for (unsigned int y = 0; y < oh * s; y += s) {
             odd = !odd;
-            for (unsigned int x = 0; x < width; x += s) {
+            for (unsigned int x = 0; x < ow * s; x += s) {
                 B = data[((height - 1 - y) * width + x) * 4 + 0];
                 G = data[((height - 1 - y) * width + x) * 4 + 1];
                 R = data[((height - 1 - y) * width + x) * 4 + 2];
@@ -288,6 +298,7 @@ namespace oc {
     }
 
     Image* Image::Downscale(int scale) {
+        if (scale < 1) scale = 1;   //an image smaller than the target (1x1 placeholder) gives 0
         int w = width / scale;
         int h = height / scale;
         Image* output = new Image(w, h);

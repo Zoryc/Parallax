@@ -556,7 +556,19 @@ namespace oc {
                 Tango3DR_PointCloud t3dr_depth = dataset->ReadPointCloud(i);
 
                 Tango3DR_GridIndexArray t3dr_updated;
-                if (applyTextures) image.data = Image(dataset->GetFileName(i, ".jpg")).ExtractYUVDownscaled(scale);
+                if (applyTextures) {
+                    Image frame(dataset->GetFileName(i, ".jpg"));
+                    if ((frame.GetWidth() == width) && (frame.GetHeight() == height)) {
+                        image.data = frame.ExtractYUVDownscaled(scale);
+                    } else {
+                        //missing or unreadable JPEG (Image gives a 1x1 placeholder): fuse the
+                        //depth with a neutral grey frame of the size Tango3DR was told
+                        Errors::Report("Undo frame image", i);
+                        size_t bytes = (size_t) image.width * image.height * 2;
+                        image.data = new unsigned char[bytes];
+                        memset(image.data, 128, bytes);
+                    }
+                }
                 ret = Tango3DR_updateFromPointCloud(scan.Context(), &t3dr_depth, &image_pose,
                                                     &image, &image_pose, &t3dr_updated);
                 if (ret == TANGO_3DR_SUCCESS) {

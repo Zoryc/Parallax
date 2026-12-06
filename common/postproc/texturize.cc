@@ -1,5 +1,6 @@
 #include <data/file3d.h>
 #include <postproc/texturize.h>
+#include <thread/errors.h>
 
 #include <chrono>
 #include <iostream>
@@ -94,11 +95,19 @@ void Texturize::ProjectFrames(bool edges) {
     memset(dy, 0, width * sizeof(glm::ivec4));
 
     //iterate over all frames
+    std::vector<int> unreadable;
     for (std::map<int, double>::const_iterator it = frames.begin(); it != frames.end(); ++it) {
 
         //get captured photo
         if (g_texturize_callback) g_texturize_callback(it->first + 1, frames.size());
         frame = new Image(dataset->GetFileName(it->first, ".jpg"));
+        if ((frame->GetWidth() < FRAME_WIDTH) || (frame->GetHeight() < FRAME_HEIGHT)) {
+            //missing or unreadable JPEG (Image gives a 1x1 placeholder): leave the frame out
+            Errors::Report("Texturize frame image", it->first);
+            unreadable.push_back(it->first);
+            delete frame;
+            continue;
+        }
         if ((frame->GetWidth() != FRAME_WIDTH) || (frame->GetHeight() != FRAME_HEIGHT)) {
             Image* downscaled = frame->Downscale(frame->GetWidth() / FRAME_WIDTH);
             delete frame;
@@ -155,6 +164,10 @@ void Texturize::ProjectFrames(bool edges) {
             texels.clear();
         }
         delete frame;
+    }
+    //no .tex file was written for these, so RemoveBadFrames must not look for one
+    for (int i : unreadable) {
+        frames.erase(i);
     }
 
     //cleanup
