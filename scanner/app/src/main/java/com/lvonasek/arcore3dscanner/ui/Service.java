@@ -1,24 +1,52 @@
 package com.lvonasek.arcore3dscanner.ui;
 
+import android.app.Notification;
+import android.app.NotificationChannel;
+import android.app.NotificationManager;
+import android.app.PendingIntent;
 import android.content.Context;
 import android.content.Intent;
 import android.content.SharedPreferences;
+import android.content.pm.ServiceInfo;
+import android.os.Build;
 import android.os.IBinder;
 import android.preference.PreferenceManager;
 import android.util.Log;
 
+import com.lvonasek.arcore3dscanner.R;
 import com.lvonasek.arcore3dscanner.main.JNI;
 
+/**
+ * Runs saving and post-processing (Tango3DR texturing, Poisson) of a scan.
+ *
+ * It is a foreground service of type dataSync ("local file processing"), so the system
+ * does not stop it when the user leaves the app during the minutes the work can take
+ * (review A4; targetSdk 34+ requires the type). The work itself runs on a background
+ * thread; the notification shows the same progress text as the file manager.
+ *
+ * Process lifetime (unchanged on purpose): the native side keeps all scan state in one
+ * static object (static oc::App in app.cc), so every flow ends by restarting the
+ * process. finish() and forceState() store the next step in the preferences
+ * (SERVICE_RUNNING negative, SERVICE_LINK) and call System.exit(0); Android then
+ * recreates the task and FileManager.onResume continues from the stored state. Replacing
+ * this needs an explicit native Reset() first; see docs/TESTING.md.
+ */
 public class Service extends android.app.Service
 {
   public static final String SERVICE_LINK = "service_link";
   public static final String SERVICE_RUNNING = "service_running";
+  /** Last native error of a finished job (JNI.takeError()), shown by FileManager. */
+  public static final String SERVICE_ERROR = "service_error";
 
   public static final int SERVICE_NOT_RUNNING = 0;
   public static final int SERVICE_POSTPROCESS = 1;
   public static final int SERVICE_SAVE = 2;
   public static final int SERVICE_SKETCHFAB = 3;
   public static final int SERVICE_PHOTOGRAMMETRY = 4;
+
+  private static final String CHANNEL_ID = "processing";
+  private static final int NOTIFICATION_ID = 1;
+  private static final String TAG = "arcore_app";
 
   private static Runnable action;
   private static String message;
@@ -32,13 +60,24 @@ public class Service extends android.app.Service
     super.onCreate();
     service = this;
     message = "";
-    if (parent == null)
+
+    // Started with startForegroundService: go to the foreground at once, whatever
+    // happens next (the system kills the app if this is not done within seconds).
+    startInForeground(messageNotification);
+
+    if ((parent == null) || (action == null)) {
+      // Restarted by the system after the process died: the job (a Runnable in the
+      // old process) is gone, so there is nothing to continue.
+      Log.w(TAG, "Service started without a job, stopping");
+      stopSelf();
       return;
+    }
     if ((getRunning(parent) == SERVICE_POSTPROCESS) || (getRunning(parent) == SERVICE_SAVE)) {
       running = true;
       new Thread(() -> {
         while(running) {
           setMessage(JNI.getEvent(Service.this.getResources()));
+          updateNotification();
           try
           {
             Thread.sleep(1000);
@@ -48,15 +87,18 @@ public class Service extends android.app.Service
           }
         }
         message = "";
-      }).start();
+      }, "service-progress").start();
     }
-    new Thread(() -> action.run()).start();
+    Runnable job = action;
+    new Thread(job::run, "service-job").start();
   }
 
   @Override
   public int onStartCommand(Intent intent, int flags, int startId)
   {
-    return START_STICKY;
+    // The job cannot survive the death of its process (see onCreate), so do not ask
+    // the system to restart the service.
+    return START_NOT_STICKY;
   }
 
   @Override
@@ -65,14 +107,76 @@ public class Service extends android.app.Service
     return null;
   }
 
+  private void startInForeground(String text) {
+    Notification notification = buildNotification(text);
+    try {
+      if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+        startForeground(NOTIFICATION_ID, notification, ServiceInfo.FOREGROUND_SERVICE_TYPE_DATA_SYNC);
+      } else {
+        startForeground(NOTIFICATION_ID, notification);
+      }
+    } catch (Exception e) {
+      // e.g. ForegroundServiceStartNotAllowedException: the job still runs as a
+      // normal service, as it did before.
+      Log.e(TAG, "startForeground failed", e);
+    }
+  }
+
+  private Notification buildNotification(String text) {
+    NotificationManager manager = getSystemService(NotificationManager.class);
+    if (manager.getNotificationChannel(CHANNEL_ID) == null) {
+      NotificationChannel channel = new NotificationChannel(CHANNEL_ID,
+              getString(R.string.notification_channel), NotificationManager.IMPORTANCE_LOW);
+      manager.createNotificationChannel(channel);
+    }
+    Intent open = new Intent(this, Initializator.class);
+    open.setFlags(Intent.FLAG_ACTIVITY_NEW_TASK | Intent.FLAG_ACTIVITY_SINGLE_TOP);
+    PendingIntent pending = PendingIntent.getActivity(this, 0, open, PendingIntent.FLAG_IMMUTABLE);
+    String title = text == null ? getString(R.string.app_name) : text;
+    return new Notification.Builder(this, CHANNEL_ID)
+            .setSmallIcon(R.drawable.ic_save_small)
+            .setContentTitle(title)
+            .setContentText(message == null ? "" : message)
+            .setOngoing(true)
+            .setOnlyAlertOnce(true)
+            .setContentIntent(pending)
+            .build();
+  }
+
+  private void updateNotification() {
+    try {
+      NotificationManager manager = getSystemService(NotificationManager.class);
+      manager.notify(NOTIFICATION_ID, buildNotification(messageNotification));
+    } catch (Exception e) {
+      e.printStackTrace();
+    }
+  }
+
+  /** Remembers a native error of the finished job so FileManager can show it. */
+  private static void storeError(SharedPreferences.Editor e) {
+    String error = "";
+    try {
+      error = JNI.takeError();
+    } catch (Throwable t) {
+      // native library not loaded in this process: no native error to report
+    }
+    e.putString(SERVICE_ERROR, error);
+    if (!error.isEmpty())
+      Log.e(TAG, "Job finished with native error: " + error);
+  }
+
   public static synchronized void finish(String link)
   {
     running = false;
-    service.stopService(new Intent(parent, Service.class));
-    SharedPreferences.Editor e = PreferenceManager.getDefaultSharedPreferences(parent).edit();
-    e.putInt(SERVICE_RUNNING, -Math.abs(getRunning(parent)));
+    Context context = service != null ? service : parent;
+    SharedPreferences.Editor e = PreferenceManager.getDefaultSharedPreferences(context).edit();
+    e.putInt(SERVICE_RUNNING, -Math.abs(getRunning(context)));
     e.putString(SERVICE_LINK, link);
+    storeError(e);
     e.commit();
+    if (service != null)
+      service.stopSelf();
+    // Deliberate process restart, see the class comment.
     System.exit(0);
   }
 
@@ -82,7 +186,9 @@ public class Service extends android.app.Service
     SharedPreferences.Editor e = PreferenceManager.getDefaultSharedPreferences(activity).edit();
     e.putInt(SERVICE_RUNNING, -Math.abs(state));
     e.putString(SERVICE_LINK, link);
+    storeError(e);
     e.commit();
+    // Deliberate process restart, see the class comment.
     System.exit(0);
   }
 
@@ -100,14 +206,25 @@ public class Service extends android.app.Service
     SharedPreferences.Editor e = PreferenceManager.getDefaultSharedPreferences(activity).edit();
     e.putInt(SERVICE_RUNNING, serviceId);
     e.putString(SERVICE_LINK, "");
+    e.putString(SERVICE_ERROR, "");
     e.commit();
-    activity.runOnUiThread(() -> activity.startService(new Intent(activity, Service.class)));
+    activity.runOnUiThread(() -> activity.startForegroundService(new Intent(activity, Service.class)));
   }
 
   public static synchronized String getLink(Context context)
   {
     SharedPreferences pref = PreferenceManager.getDefaultSharedPreferences(context);
     return pref.getString(SERVICE_LINK, "");
+  }
+
+  /** The native error the last job finished with, or "" (and clears it). */
+  public static synchronized String takeError(Context context)
+  {
+    SharedPreferences pref = PreferenceManager.getDefaultSharedPreferences(context);
+    String error = pref.getString(SERVICE_ERROR, "");
+    if (!error.isEmpty())
+      pref.edit().putString(SERVICE_ERROR, "").commit();
+    return error;
   }
 
   public static synchronized String getMessage()
@@ -137,9 +254,11 @@ public class Service extends android.app.Service
 
   public static synchronized void reset(Context context)
   {
+    // Was service.stopService(new Intent(parent, ...)): a NullPointerException when
+    // called in a new process (parent == null), seen on the phone after every scan.
     try
     {
-      service.stopService(new Intent(parent, Service.class));
+      context.stopService(new Intent(context, Service.class));
     } catch(Exception e)
     {
       e.printStackTrace();

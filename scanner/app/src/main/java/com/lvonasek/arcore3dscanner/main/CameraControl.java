@@ -4,6 +4,7 @@ import android.content.Intent;
 import android.graphics.Bitmap;
 import android.graphics.Point;
 import android.net.Uri;
+import android.util.Log;
 import android.view.Display;
 import android.view.MotionEvent;
 import android.view.View;
@@ -227,7 +228,16 @@ public class CameraControl {
 
     public void captureBitmap(boolean forced, String objFile)
     {
-        final File thumbFile = new File(new File(objFile).getParent(), Exporter.getMtlResource(objFile) + ".png");
+        // The thumbnail is named after the model's mtllib. Without one (a model folder
+        // that could not be read, e.g. one written by another install of the app, which
+        // scoped storage hides; or an OBJ without materials) there is no name: the old
+        // code wrote a blank "null.png" into the models folder.
+        String mtl = new File(objFile).isFile() ? Exporter.getMtlResource(objFile) : null;
+        if (mtl == null) {
+            Log.w(AbstractActivity.TAG, "No thumbnail for " + objFile + ": no readable mtllib");
+            return;
+        }
+        final File thumbFile = new File(new File(objFile).getParent(), mtl + ".png");
         if (forced || !thumbFile.exists() || thumbFile.length() < 1024)
         {
             try {

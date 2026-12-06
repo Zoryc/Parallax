@@ -1,3 +1,4 @@
+#include <cerrno>
 #include <cstdio>
 #include <sstream>
 #include <arcore/service.h>
@@ -589,6 +590,7 @@ namespace oc {
     }
 
     void App::Texturize(std::string input, std::string output, bool poisson, bool twoPass) {
+        LOGI("Texturize: start (poisson %d, two pass %d)", poisson, twoPass);
         reconstruction.binder_.Acquire();
         reconstruction.render_mutex_.lock();
         reconstruction.lost = false;
@@ -627,6 +629,8 @@ namespace oc {
             reconstruction.texturize.Process(output, true, poisson);
         }
 
+        LOGI("Texturize: textured mesh written, reorienting");
+
         //reorient
         glm::vec3 p, v;
         char buffer[1024];
@@ -635,6 +639,12 @@ namespace oc {
         float s = glm::sin(-yaw);
         float c = glm::cos(-yaw);
         FILE* file = fopen(output.c_str(), "r");
+        if (!file) {
+            Errors::Report("texturize: no output model", 0);
+            reconstruction.render_mutex_.unlock();
+            reconstruction.binder_.Release();
+            return;
+        }
         while (true) {
             if (!fgets(buffer, 1024, file))
                 break;
@@ -662,11 +672,21 @@ namespace oc {
             }
         }
         fclose(file);
-        file = fopen(output.c_str(), "w");
+        //write to a temporary file and rename it, so a failure cannot leave half a model
+        std::string temp = output + ".tmp";
+        file = fopen(temp.c_str(), "w");
+        bool ok = file != nullptr;
         for (std::string& s : model) {
-            fprintf(file, "%s", s.c_str());
+            if (ok && (fputs(s.c_str(), file) < 0))
+                ok = false;
         }
-        fclose(file);
+        if (file && (fclose(file) != 0))
+            ok = false;
+        if (!ok || (rename(temp.c_str(), output.c_str()) != 0)) {
+            Errors::Report("texturize: writing the model failed", errno);
+            remove(temp.c_str());
+        }
+        LOGI("Texturize: done");
 
         reconstruction.render_mutex_.unlock();
         reconstruction.binder_.Release();

@@ -155,6 +155,8 @@
     <string name="saving">Saving the model…</string>
     <string name="turn_off">You can exit the app without losing data.</string>
     <string name="warning">Warning</string>
+    <string name="notification_channel" tools:ignore="MissingTranslation">Saving and post-processing</string>
+    <string name="native_error" tools:ignore="MissingTranslation">The scan could not be processed completely. Technical details:</string>
     <string name="working">The app is working, please do not turn off the device and do not start another AR app.</string>
 
     <!-- Event !-->

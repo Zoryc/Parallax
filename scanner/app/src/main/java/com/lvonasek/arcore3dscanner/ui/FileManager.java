@@ -10,6 +10,7 @@ import android.content.pm.PackageManager;
 import android.graphics.Color;
 import android.graphics.drawable.Drawable;
 import android.net.Uri;
+import android.os.Build;
 import android.os.Bundle;
 import android.preference.PreferenceManager;
 import android.text.Html;
@@ -56,6 +57,7 @@ public class FileManager extends AbstractActivity implements View.OnClickListene
   private static boolean allowedToAskForPermissions = true;
   private static boolean sArCoreMessageShown = false;
   private boolean mArCoreInstallRequested = false;
+  private static final int NOTIFICATION_PERMISSION_CODE = 1988;
 
   @Override
   protected void onCreate(Bundle savedInstanceState)
@@ -155,6 +157,7 @@ public class FileManager extends AbstractActivity implements View.OnClickListene
       }).start();
     } else if (Service.getRunning(this) < Service.SERVICE_NOT_RUNNING)
     {
+      showServiceError();
       service = Math.abs(Service.getRunning(this));
       mAdd.setVisibility(View.GONE);
       if (service != Service.SERVICE_SAVE) {
@@ -320,6 +323,15 @@ public class FileManager extends AbstractActivity implements View.OnClickListene
             Manifest.permission.CAMERA,
             Manifest.permission.INTERNET
     };
+    if (Build.VERSION.SDK_INT <= Build.VERSION_CODES.Q) {
+      // Android 8-10: writing to Documents/3D Live Scanner needs the storage
+      // permission, which was declared but never requested (saving failed there).
+      permissions = new String[] {
+              Manifest.permission.CAMERA,
+              Manifest.permission.INTERNET,
+              Manifest.permission.WRITE_EXTERNAL_STORAGE
+      };
+    }
 
     boolean ok = true;
     for (String s : permissions)
@@ -346,6 +358,12 @@ public class FileManager extends AbstractActivity implements View.OnClickListene
       allowedToAskForPermissions = false;
     }
 
+    // ArCoreApk.checkAvailability can need up to ~2 s on a cold start: never wait for
+    // it on the UI thread. Check in the background, then come back here.
+    if (!Compatibility.isArCoreAvailabilityKnown()) {
+      Compatibility.checkArCoreAvailabilityAsync(this, this::setupPermissions);
+      return;
+    }
     if (!checkArCoreInstalled())
       return;
 
@@ -359,6 +377,7 @@ public class FileManager extends AbstractActivity implements View.OnClickListene
       }
     };
     onPermissionSuccess = () -> {
+      requestNotificationPermissionOnce();
       if (Initializator.hasFileIntent()) {
         showProgress();
 
@@ -389,6 +408,33 @@ public class FileManager extends AbstractActivity implements View.OnClickListene
       }
     };
     askForPermissions(permissions);
+  }
+
+  /**
+   * Android 13+: the saving / post-processing foreground service shows a notification;
+   * ask once for permission to post it. Saving works without it (the notification is
+   * then only visible in the task manager).
+   */
+  private void requestNotificationPermissionOnce() {
+    if (Build.VERSION.SDK_INT < Build.VERSION_CODES.TIRAMISU)
+      return;
+    if (checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) == PackageManager.PERMISSION_GRANTED)
+      return;
+    String key = "KEY_NOTIFICATION_PERMISSION_ASKED";
+    SharedPreferences pref = PreferenceManager.getDefaultSharedPreferences(this);
+    if (pref.getBoolean(key, false))
+      return;
+    pref.edit().putBoolean(key, true).apply();
+    requestPermissions(new String[] {Manifest.permission.POST_NOTIFICATIONS}, NOTIFICATION_PERMISSION_CODE);
+  }
+
+  /** Shows the native error the last save/post-processing job ended with, if any. */
+  private void showServiceError() {
+    String error = Service.takeError(this);
+    if (error.isEmpty())
+      return;
+    // A toast, because the next screen (Main) usually opens right away.
+    Toast.makeText(this, getString(R.string.native_error) + "\n" + error, Toast.LENGTH_LONG).show();
   }
 
   public void showProgress()
