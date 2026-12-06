@@ -6,6 +6,7 @@
 
 #include <editor/effector.h>
 #include <editor/selector.h>
+#include <gl/blockbuffers.h>
 #include <thread/reconstr.h>
 
 namespace oc {
@@ -62,12 +63,16 @@ namespace oc {
         void RectSelection(float x1, float y1, float x2, float y2, bool invert);
 
     private:
+        void LogDrawStats(const struct timespec& t0);
+        double drawStatsStart = 0, drawStatsSum = 0, drawStatsMax = 0;
+        int drawStatsFrames = 0;
 
         //objects
         ARCoreService* ar;
         Reconstruction reconstruction;
         Effector editor;
         Selector selector;
+        BlockBuffers blocks;   // GPU buffers of the scan's blocks (GL thread)
         std::vector<EditorBackup> backups;
         //status
         bool gyro, oriented;

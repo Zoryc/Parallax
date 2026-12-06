@@ -46,6 +46,7 @@ namespace oc {
             delete p.second;
         }
         meshes.clear();
+        ForgetAll();
     }
 
     std::string TangoScan::DebugInfo() {
@@ -75,6 +76,7 @@ namespace oc {
                     Errors::Report("Tango3DR_Mesh_destroy", ret);
                 delete meshes[gi];
                 meshes.erase(gi);
+                Forget(gi);
             }
         }
     }
@@ -118,6 +120,7 @@ namespace oc {
                 delete meshes[p.first];
             }
             meshes[p.first] = p.second;
+            Touch(p.first);
         }
     }
 
@@ -131,6 +134,7 @@ namespace oc {
                 delete meshes[p.first];
             }
             meshes[p.first] = p.second;
+            Touch(p.first);
         }
     }
 
@@ -143,6 +147,7 @@ namespace oc {
             delete p.second;
         }
         meshes.clear();
+        ForgetAll();
         if (context != nullptr) {
             Tango3DR_clear(context);
             Tango3DR_ReconstructionContext_destroy(context);

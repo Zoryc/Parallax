@@ -31,7 +31,7 @@ LOCAL_SRC_FILES := ../../../../../common/arcore/arcore.cc \
                    ../../../../../common/exporter/csvposes.cc \
                    ../../../../../common/exporter/exporter.cc \
                    ../../../../../common/exporter/floorpln.cc \
-                   ../../../../../common/gl/camera.cc \
+                   ../../../../../common/gl/blockbuffers.cc                    ../../../../../common/gl/camera.cc \
                    ../../../../../common/gl/glsl.cc \
                    ../../../../../common/gl/renderer.cc \
                    ../../../../../common/gl/scene.cc \
@@ -47,7 +47,7 @@ LOCAL_SRC_FILES := ../../../../../common/arcore/arcore.cc \
                    app.cc \
                    renderer.cc
 
-LOCAL_LDLIBS    := -llog -lGLESv2 -L$(SYSROOT)/usr/lib -lz -landroid -lmediandk
+LOCAL_LDLIBS    := -llog -lEGL -lGLESv2 -L$(SYSROOT)/usr/lib -lz -landroid -lmediandk
 LOCAL_DISABLE_FATAL_LINKER_WARNINGS := true
 
 

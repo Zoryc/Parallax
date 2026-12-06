@@ -69,6 +69,8 @@ namespace oc {
     }
 
     bool App::OnDrawFrame(bool facemode, float compassYaw, int viewmode, bool anchors, bool grid, bool smooth) {
+        struct timespec draw_t0;
+        clock_gettime(CLOCK_MONOTONIC, &draw_t0);
         reconstruction.render_mutex_.lock();
 
         //clear screen
@@ -345,7 +347,35 @@ namespace oc {
         if (error > 0) {
             LOGI("GLERROR %d", error);
         }
+        LogDrawStats(draw_t0);
         return output;
+    }
+
+    void App::LogDrawStats(const struct timespec& t0) {
+        //once per second (logcat tag 3DScanDraw): frames drawn, CPU time in OnDrawFrame,
+        //scan blocks drawn per frame, GPU buffer uploads (review P1)
+        struct timespec t1;
+        clock_gettime(CLOCK_MONOTONIC, &t1);
+        double ms = (t1.tv_sec - t0.tv_sec) * 1e3 + (t1.tv_nsec - t0.tv_nsec) * 1e-6;
+        double now = t1.tv_sec + t1.tv_nsec * 1e-9;
+        if (drawStatsStart <= 0)
+            drawStatsStart = now;
+        drawStatsFrames++;
+        drawStatsSum += ms;
+        drawStatsMax = glm::max(drawStatsMax, ms);
+        if (now - drawStatsStart >= 1.0) {
+            BlockBuffers::Stats stats = blocks.TakeStats();
+            __android_log_print(ANDROID_LOG_INFO, "3DScanDraw",
+                                "%.1f fps, OnDrawFrame avg %.1f ms max %.1f ms, %d block draws/frame, "
+                                "%zu blocks in GPU buffers, %d uploads (%.1f MB)",
+                                drawStatsFrames / (now - drawStatsStart), drawStatsSum / drawStatsFrames,
+                                drawStatsMax, stats.draws / glm::max(1, drawStatsFrames), stats.blocks,
+                                stats.uploads, stats.uploadBytes / 1048576.0);
+            drawStatsStart = now;
+            drawStatsFrames = 0;
+            drawStatsSum = 0;
+            drawStatsMax = 0;
+        }
     }
 
     bool App::OnDrawScan(glm::vec3 pos, bool zoomable) {
@@ -358,6 +388,7 @@ namespace oc {
         GLSL::CurrentShader()->UniformFloat("u_uniformBegin", limit - step - step);
         GLSL::CurrentShader()->UniformFloat("u_uniformFactor", 1.0f / step);
         GLSL::CurrentShader()->UniformVec3("u_uniformCamera", pos.x, pos.y, pos.z);
+        blocks.Prune(reconstruction.scan);
         for (const std::pair<const GridIndex, Tango3DR_Mesh*>& s : reconstruction.scan.Data()) {
             bool ok = true;
             for (int i = 0; i < 3; i++) {
@@ -367,12 +398,13 @@ namespace oc {
                 }
             }
             if (ok && (!reconstruction.lost || zoomable)) {
-                reconstruction.scene.renderer->Render(&s.second->vertices[0][0], &s.second->normals[0][0], 0,
-                                                      (unsigned int*)&s.second->colors[0][0],
-                                                      s.second->num_faces * 3, &s.second->faces[0][0]);
+                //from the block's VBO/IBO, uploaded only when the block changed (P1)
+                blocks.Draw(s.first, reconstruction.scan.Version(s.first), s.second,
+                            reconstruction.scene.renderer);
                 output = true;
             }
         }
+        blocks.Finish();
         return output;
     }
 
