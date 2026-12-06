@@ -66,7 +66,6 @@ namespace oc {
         // Never deleted (see Worker).
         Worker* worker_;
         //frame data
-        clock_t start = 0;
         glm::mat4 frame_calibration;
         std::vector<float> frame_distortion;
         glm::mat4 frame_viewmat;

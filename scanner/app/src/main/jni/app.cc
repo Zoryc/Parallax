@@ -149,17 +149,20 @@ namespace oc {
 
                     reconstruction.frame_calibration = ar->GetProjection();
                     reconstruction.frame_distortion = ar->GetDistortion();
+                    // Frames that will be fused get their colour from the full-resolution
+                    // CPU camera image; preview frames only from the cheap GPU readback.
+                    ar->SetRecording(reconstruction.t3dr_is_running_);
                     reconstruction.frame_image = ar->GetImage();
                     reconstruction.frame_pose = ar->GetPose();
-                    reconstruction.frame_timestamp = double(clock() - reconstruction.start) / CLOCKS_PER_SEC;
+                    // AR frame time in seconds (ArFrame_getTimestamp), not process CPU time (R13)
+                    reconstruction.frame_timestamp = ar->GetTimestamp();
                     reconstruction.frame_viewmat = ar->GetView();
 
                     if (!ar->IsFaceMode()) {
 
-                        if ((reconstruction.frame_timestamp > 10) && reconstruction.scene.static_meshes_.empty()) {
-                            reconstruction.start = clock();
-                            reconstruction.binder_.Release();
-                        } else if (ar->GetPoseDiff() < maxDiff) {
+                        // R13: no more dropping a frame every 10 "seconds" while
+                        // static_meshes_ is empty (always, while scanning).
+                        if (ar->GetPoseDiff() < maxDiff) {
                             if (reconstruction.t3dr_is_running_) {
                                 reconstruction.event_mutex_.lock();
                                 sprintf(reconstruction.pose_feedback, "");
