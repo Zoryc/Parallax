@@ -15,10 +15,15 @@ namespace oc {
         // the frames to Tango3DR texturing, assumes full-size U and V planes.
         const int kTextureFrameJpegQuality = 95;
 
-        // A frame is left out of texturing when it is much blurrier than the frames
-        // around it (motion blur): sharpness < kBlurRatio * median of +-kBlurWindow frames.
+        // A frame is left out of texturing when it is much blurrier than the frames just
+        // before and after it in the dataset (motion blur): sharpness < kBlurRatio *
+        // median of the +-kBlurWindow neighbours, and a kept neighbour within
+        // kBlurWindow frames saw the same area (camera within kCoverDistance and
+        // kCoverAngle), so the blurred frame is not the only view of that area.
         const float kBlurRatio = 0.6f;
-        const int kBlurWindow = 7;
+        const int kBlurWindow = 3;
+        const float kCoverDistance = 0.15f;   // m
+        const float kCoverAngle = 15.0f;      // degrees
 
         bool WriteFrameJpeg(Image* image, const std::string& filename, int quality) {
             tjhandle handle = tjInitCompress();
@@ -43,6 +48,55 @@ namespace oc {
 
         // Variance of the Laplacian of the luma on a 4x subsampled grid: a standard
         // focus / motion-blur measure (higher = sharper), like the texture measure in tools/mesh_stats.py.
+        float ReadValue(Dataset* dataset, int index, const char* extension) {
+            float value = -1;
+            FILE* file = fopen(dataset->GetFileName(index, extension).c_str(), "r");
+            if (file) {
+                if (fscanf(file, "%f", &value) != 1) value = -1;
+                fclose(file);
+            }
+            return value;
+        }
+
+        // Frames of the whole dataset (0..count-1) minus the motion-blurred ones (see
+        // kBlurRatio). Datasets without .shp files (older scans) keep all frames.
+        std::vector<int> LeaveOutBlurredFrames(Dataset* dataset, int count) {
+            std::vector<float> sharpness(count);
+            std::vector<glm::mat4> pose(count);
+            for (int i = 0; i < count; i++) {
+                sharpness[i] = ReadValue(dataset, i, ".shp");
+                pose[i] = dataset->ReadPose(i)[COLOR_CAMERA];
+            }
+            std::vector<bool> blurred(count, false);
+            for (int i = 0; i < count; i++) {
+                std::vector<float> window;
+                for (int j = std::max(0, i - kBlurWindow); j <= std::min(count - 1, i + kBlurWindow); j++)
+                    if ((j != i) && (sharpness[j] >= 0)) window.push_back(sharpness[j]);
+                if ((sharpness[i] < 0) || (window.size() < 2))
+                    continue;
+                std::nth_element(window.begin(), window.begin() + window.size() / 2, window.end());
+                blurred[i] = sharpness[i] < kBlurRatio * window[window.size() / 2];
+            }
+            std::vector<int> output;
+            for (int i = 0; i < count; i++) {
+                bool covered = false;
+                for (int j = std::max(0, i - kBlurWindow); blurred[i] && !covered &&
+                                                           (j <= std::min(count - 1, i + kBlurWindow)); j++) {
+                    if ((j == i) || blurred[j]) continue;
+                    float distance = glm::distance(glm::vec3(pose[i][3]), glm::vec3(pose[j][3]));
+                    glm::quat a = glm::quat_cast(glm::mat3(pose[i]));
+                    glm::quat b = glm::quat_cast(glm::mat3(pose[j]));
+                    float angle = glm::degrees(2.0f * acosf(glm::clamp(fabsf(glm::dot(a, b)), 0.0f, 1.0f)));
+                    covered = (distance < kCoverDistance) && (angle < kCoverAngle);
+                }
+                if (!covered)
+                    output.push_back(i);
+            }
+            LOGI("Texturing with %d of %d frames (%d blurred frames left out)",
+                 (int)output.size(), count, count - (int)output.size());
+            return output;
+        }
+
         float Sharpness(Image* image) {
             const int w = image->GetWidth(), h = image->GetHeight();
             const unsigned char* d = image->GetData();
@@ -94,6 +148,12 @@ namespace oc {
             fprintf(sharpness, "%f", value);
             fclose(sharpness);
         }
+        //save this frame's intrinsics (autofocus moves them; ApplyFrames uses them per frame)
+        FILE* calibration = fopen(dataset->GetFileName(poses, ".cal").c_str(), "w");
+        if (calibration) {
+            fprintf(calibration, "%f %f %f %f", camera->cx, camera->cy, camera->fx, camera->fy);
+            fclose(calibration);
+        }
         LOGI("texture frame %d: %dx%d, jpeg %.0f ms, sharpness %.0f (%.0f ms)", poses, image->GetWidth(),
              image->GetHeight(), (t1.tv_sec - t0.tv_sec) * 1e3 + (t1.tv_nsec - t0.tv_nsec) * 1e-6, value,
              (t2.tv_sec - t1.tv_sec) * 1e3 + (t2.tv_nsec - t1.tv_nsec) * 1e-6);
@@ -139,40 +199,15 @@ namespace oc {
 
     void TangoTexturize::ApplyFrames(Dataset* dataset) {
         UpdatePoses(dataset);
-        std::vector<int> frames;
-        for (unsigned int i = 0; i < poses; i++) {
-            frames.push_back(i);
-        }
-        ApplyFrames(dataset, frames);
+        ApplyFrames(dataset, LeaveOutBlurredFrames(dataset, poses));
     }
 
     void TangoTexturize::ApplyFrames(Dataset *dataset, std::vector<int> frames) {
         UpdatePoses(dataset);
 
-        //leave out motion-blurred frames (datasets without .shp files keep all frames)
-        std::vector<float> sharpness(frames.size(), -1);
-        for (unsigned int i = 0; i < frames.size(); i++) {
-            FILE* file = fopen(dataset->GetFileName(frames[i], ".shp").c_str(), "r");
-            if (file) {
-                if (fscanf(file, "%f", &sharpness[i]) != 1) sharpness[i] = -1;
-                fclose(file);
-            }
-        }
-        std::vector<int> sharp;
-        for (int i = 0; i < (int)frames.size(); i++) {
-            std::vector<float> window;
-            for (int j = std::max(0, i - kBlurWindow); j <= std::min((int)frames.size() - 1, i + kBlurWindow); j++)
-                if (sharpness[j] >= 0) window.push_back(sharpness[j]);
-            if ((sharpness[i] >= 0) && (window.size() >= 3)) {
-                std::nth_element(window.begin(), window.begin() + window.size() / 2, window.end());
-                if (sharpness[i] < kBlurRatio * window[window.size() / 2])
-                    continue;
-            }
-            sharp.push_back(frames[i]);
-        }
-        LOGI("Texturing with %d of %d frames (%d blurred frames left out)",
-             (int)sharp.size(), (int)frames.size(), (int)(frames.size() - sharp.size()));
-        frames = sharp;
+        // No blur filter here: a caller that passes its own frame list (two-pass
+        // texturing, postproc/texturize.cc) has kept exactly the frames needed to cover
+        // the model. The full-dataset path above filters blurred frames.
 
         Tango3DR_ImageBuffer image;
         image.width = (uint32_t) width;
@@ -195,6 +230,16 @@ namespace oc {
             t3dr_image_pose.translation[0] *= scale;
             t3dr_image_pose.translation[1] *= scale;
             t3dr_image_pose.translation[2] *= scale;
+
+            //this frame's intrinsics (datasets before step 2 have no .cal: last frame's)
+            FILE* calibration = fopen(dataset->GetFileName(frames[i], ".cal").c_str(), "r");
+            if (calibration) {
+                Tango3DR_CameraCalibration frameCamera = camera;
+                if (fscanf(calibration, "%lf %lf %lf %lf", &frameCamera.cx, &frameCamera.cy,
+                           &frameCamera.fx, &frameCamera.fy) == 4)
+                    Tango3DR_TexturingContext_setColorCalibration(context, &frameCamera);
+                fclose(calibration);
+            }
             Tango3DR_Status ret = Tango3DR_updateTexture(context, &image, &t3dr_image_pose);
             if (ret != TANGO_3DR_SUCCESS)
                 exit(EXIT_SUCCESS);
