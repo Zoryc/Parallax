@@ -46,8 +46,8 @@ namespace oc {
 
         Image* GetDepthmap();
 
-        // Time of the current AR frame in seconds (ArFrame_getTimestamp on ARCore).
-        // For app.cc's frame_timestamp (R13), which still uses clock(); pending the merge.
+        // Time of the current AR frame in seconds (ArFrame_getTimestamp on ARCore,
+        // clock() on AR Engine); app.cc's frame_timestamp (R13).
         double GetTimestamp();
 
         Image* GetImage(ARCoreCamera::Effect effect = ARCoreCamera::NONE);
@@ -61,6 +61,9 @@ namespace oc {
         static std::vector<glm::mat4> GetPose(glm::mat4 projection, glm::mat4 view);
 
         std::vector<glm::vec4> GetPointCloud(float maxDiff = INT_MAX);
+
+        // Pose difference above which app.cc does not fuse a frame (its maxDiff).
+        static constexpr float kMaxPoseDiff = 25;
 
         float GetPoseDiff() { return last_diff; }
 
@@ -87,6 +90,11 @@ namespace oc {
         void SetRecording(bool on);
 
     private:
+        // The checks GetPointCloud makes before it asks for points (active anchors, pose
+        // difference); GetImage uses them so it converts the CPU image only for frames
+        // that can be fused.
+        bool CanProducePoints(float maxDiff);
+
         ARCore* google;
         AREngine* huawei;
 

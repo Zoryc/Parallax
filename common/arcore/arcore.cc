@@ -738,10 +738,11 @@ namespace oc {
 
     // True when this frame will be fused by UpdateFeaturePoints, so it needs the CPU-image
     // colour frame: the scan is recording, and (with the Depth API) the raw depth image has
-    // a new timestamp and the minimum interval has passed. Recording is either set with
-    // SetRecording() or, while nobody has called it, inferred from UpdateFeaturePoints
-    // having run in the last 3 s (app.cc asks for points only while recording). The first
-    // frame of a recording therefore gets the cheap colour frame and is not fused.
+    // a new timestamp and the minimum interval has passed. app.cc sets recording with
+    // SetRecording() on every frame; without that call it is inferred from
+    // UpdateFeaturePoints having run in the last 3 s (then the first frame of a recording
+    // gets the cheap colour frame and is not fused). ARCoreService::GetImage also checks
+    // anchors and pose difference, like GetPointCloud.
     bool ARCore::WillFuse() {
         if (face_mode_)
             return false;

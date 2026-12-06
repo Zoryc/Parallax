@@ -128,7 +128,7 @@ namespace oc {
         // optional pose correction. A GPU fallback after a failed CPU image is never
         // fused (ARCore::UpdateFeaturePoints), so the dataset keeps one frame size.
         if ((effect == ARCoreCamera::NONE) && (mode_ < HUAWEI_SFM) && !IsFaceMode()) {
-            if (google->WillFuse()) {
+            if (google->WillFuse() && CanProducePoints(kMaxPoseDiff)) {
                 Image* output = google->GetCameraImage(1080, 1920);
                 if (output)
                     return output;
@@ -156,13 +156,16 @@ namespace oc {
         return mode_;
     }
 
-    std::vector<glm::vec4> ARCoreService::GetPointCloud(float maxDiff) {
-        std::vector<glm::vec4> output;
+    bool ARCoreService::CanProducePoints(float maxDiff) {
         bool validFrame = !GetActiveAnchors().empty() || IsFaceMode();
         if (!validFrame && HasCoordinateSystem())
-            return output;
+            return false;
+        return GetPoseDiff() < maxDiff;
+    }
 
-        if (GetPoseDiff() >= maxDiff)
+    std::vector<glm::vec4> ARCoreService::GetPointCloud(float maxDiff) {
+        std::vector<glm::vec4> output;
+        if (!CanProducePoints(maxDiff))
             return output;
 
         if (mode_ >= HUAWEI_SFM)
