@@ -141,6 +141,15 @@ mounts), and "post-process later" datasets to `Documents/3D Live Scanner/<name>.
 `Documents/3D Live Scanner/dataset` is hidden in the list and deleted when the next scan starts (if this
 install can delete it; one created by another install cannot be, and stays hidden).
 
+Forced failures for recovery tests (**debug builds only**, read once per process):
+
+```powershell
+& $adb -s <serial> shell setprop debug.scanner.fail texturize   # texturing fails -> untextured model + .dataset
+& $adb -s <serial> shell setprop debug.scanner.fail move        # moves into Documents fail -> scan kept, saved at next start
+& $adb -s <serial> shell setprop debug.scanner.fail documents   # Documents "not writable" -> storage dialog before a scan
+& $adb -s <serial> shell setprop debug.scanner.fail "''"        # off
+```
+
 Debug properties, read when the app process starts (any build):
 
 ```powershell
@@ -536,7 +545,14 @@ What changed (details in the commit messages):
 - **Depth that arrives while the worker is busy is kept** (`a1eb0ae`): one pending frame on the GL
   thread; `ArSession_update` outside `render_mutex_` (new `ar_mutex_`); Retango without `render_mutex_`.
 - **Export** (`21b5436`, R15): model Share menu > "glTF binary (.glb)" / "PLY binary (.ply)", written
-  into the model's folder in Documents. Mesh decimation (meshoptimizer) is not done.
+  into the model's folder in Documents. Mesh decimation (meshoptimizer) is not done (deferred; it would
+  be vendored under `third_party/` with its MIT licence and built from source with the 16 KB flags).
+- **Review fixes** (`cb895bc`): a failed texturing saves the untextured model plus the scan as a
+  `.dataset`; moves into Documents are all-or-nothing, and a scan that cannot be saved is kept in app
+  storage (`unsaved_<time>/` with a `.unsaved` marker) and saved again when the file list opens; Documents
+  write access is checked before a scan; pose correction turns itself off without an FBO; dataset write
+  errors are reported; Undo/texturing skip frames without a pose; PLY colours of JPEG textures; exports
+  left out of share zips; `BlockBuffers::Reset` on a new EGL context.
 
 Build: debug and release, 16 KB check 18/18, `lintDebug` 0 errors / 219 warnings (as before).
 
@@ -613,3 +629,20 @@ Other checks:
   `export_check/gltf_validator.json`). Not opened in Blender here.
 - A legacy `Documents/3D Live Scanner/dataset` created by another install cannot be deleted by this
   one (only its own files are visible to it); it stays hidden in the list.
+
+#### Retest of the review fixes, 2026-12-06 17:56-18:09 (S20 FE, debug build cb895bc)
+
+Evidence in `scans/20261206_step4_fixes/` (logcats per check; props cleared afterwards).
+
+| check | forced with | result |
+|---|---|---|
+| texturing fails | `debug.scanner.fail texturize`, 20 s scan, Save | `ERROR debug.scanner.fail texturize`; untextured `20261206_175835.obj` saved and opened (32,568 vertices); scan kept as `20261206_175835.dataset` (274 files, 7 s to copy); "Texturing failed" + native error toasts |
+| move into Documents fails | `debug.scanner.fail move`, two scans saved | nothing written to Documents (files moved so far moved back); both kept as `files/unsaved_20261206_180211` / `_180513`; "could not be saved" toast; retries while the failure was on failed and kept them |
+| ... then the failure is off | prop cleared, app restarted | both saved on the first list refresh as `20261206_180211.obj` / `20261206_180513.obj` (textures included), the kept copies deleted |
+| Documents not writable | `debug.scanner.fail documents`, + > scan | storage dialog instead of the camera; no dataset created |
+
+No crash or ANR in any of them. Desktop check of an exported `.glb` (`20261206_170946.glb`): three.js r160
+`GLTFLoader` in a browser loads it (4 meshes, 37,601 triangles, 4 textured `MeshBasicMaterial`s, i.e.
+`KHR_materials_unlit` honoured, 3.94 x 2.54 x 3.98 m) and shows the textured desk corner
+(`glb_threejs_view.jpg`, viewer page `glb_threejs_viewer.html`). Blender is not installed here.
+
