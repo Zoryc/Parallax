@@ -1,9 +1,69 @@
+#include <algorithm>
 #include <sstream>
+#include <time.h>
+#include <turbojpeg.h>
 #include "data/file3d.h"
 #include "data/image.h"
 #include "gl/camera.h"
 #include "tango/texturize.h"
 namespace oc {
+
+    namespace {
+        // Texture frames are written here, on the reconstruction worker thread (not the
+        // render thread). 95 instead of image.cc's 85: these JPEGs are the only colour
+        // source for the final texture. 4:2:0 chroma: the camera image is 4:2:0 already.
+        const int kTextureFrameJpegQuality = 95;
+
+        // A frame is left out of texturing when it is much blurrier than the frames
+        // around it (motion blur): sharpness < kBlurRatio * median of +-kBlurWindow frames.
+        const float kBlurRatio = 0.6f;
+        const int kBlurWindow = 7;
+
+        bool WriteFrameJpeg(Image* image, const std::string& filename, int quality) {
+            tjhandle handle = tjInitCompress();
+            if (!handle)
+                return false;
+            unsigned char* dst = nullptr;
+            unsigned long size = 0;
+            int ret = tjCompress2(handle, image->GetData(), image->GetWidth(), 0, image->GetHeight(),
+                                  TJPF_RGBA, &dst, &size, TJSAMP_420, quality, TJFLAG_BOTTOMUP | TJFLAG_FASTDCT);
+            bool ok = false;
+            if (ret == 0 && dst) {
+                FILE* file = fopen(filename.c_str(), "wb");
+                if (file) {
+                    ok = fwrite(dst, 1, size, file) == size;
+                    fclose(file);
+                }
+            }
+            if (dst) tjFree(dst);
+            tjDestroy(handle);
+            return ok;
+        }
+
+        // Variance of the Laplacian of the luma on a 4x subsampled grid: a standard
+        // focus / motion-blur measure (higher = sharper), like the texture measure in tools/mesh_stats.py.
+        float Sharpness(Image* image) {
+            const int w = image->GetWidth(), h = image->GetHeight();
+            const unsigned char* d = image->GetData();
+            auto luma = [&](int x, int y) {
+                const unsigned char* p = d + (y * w + x) * 4;
+                return (77 * p[0] + 150 * p[1] + 29 * p[2]) >> 8;
+            };
+            double sum = 0, sum2 = 0;
+            long count = 0;
+            for (int y = 2; y < h - 2; y += 4) {
+                for (int x = 2; x < w - 2; x += 4) {
+                    int lap = luma(x - 2, y) + luma(x + 2, y) + luma(x, y - 2) + luma(x, y + 2) - 4 * luma(x, y);
+                    sum += lap;
+                    sum2 += (double)lap * lap;
+                    count++;
+                }
+            }
+            if (count == 0) return 0;
+            double mean = sum / count;
+            return (float)(sum2 / count - mean * mean);
+        }
+    }
 
     TangoTexturize::TangoTexturize() : poses(0), width(0), height(0),
                                        meshSimplification(10),
@@ -20,7 +80,22 @@ namespace oc {
         //save frame
         width = image->GetWidth();
         height = image->GetHeight();
-        image->Write(dataset->GetFileName(poses, ".jpg"));
+        struct timespec t0, t1, t2;
+        clock_gettime(CLOCK_MONOTONIC, &t0);
+        WriteFrameJpeg(image, dataset->GetFileName(poses, ".jpg"), kTextureFrameJpegQuality);
+        clock_gettime(CLOCK_MONOTONIC, &t1);
+
+        //save sharpness (used by ApplyFrames to leave out blurred frames)
+        float value = Sharpness(image);
+        clock_gettime(CLOCK_MONOTONIC, &t2);
+        FILE* sharpness = fopen(dataset->GetFileName(poses, ".shp").c_str(), "w");
+        if (sharpness) {
+            fprintf(sharpness, "%f", value);
+            fclose(sharpness);
+        }
+        LOGI("texture frame %d: %dx%d, jpeg %.0f ms, sharpness %.0f (%.0f ms)", poses, image->GetWidth(),
+             image->GetHeight(), (t1.tv_sec - t0.tv_sec) * 1e3 + (t1.tv_nsec - t0.tv_nsec) * 1e-6, value,
+             (t2.tv_sec - t1.tv_sec) * 1e3 + (t2.tv_nsec - t1.tv_nsec) * 1e-6);
 
         //save transform
         dataset->WritePose(poses, matrix);
@@ -72,6 +147,32 @@ namespace oc {
 
     void TangoTexturize::ApplyFrames(Dataset *dataset, std::vector<int> frames) {
         UpdatePoses(dataset);
+
+        //leave out motion-blurred frames (datasets without .shp files keep all frames)
+        std::vector<float> sharpness(frames.size(), -1);
+        for (unsigned int i = 0; i < frames.size(); i++) {
+            FILE* file = fopen(dataset->GetFileName(frames[i], ".shp").c_str(), "r");
+            if (file) {
+                if (fscanf(file, "%f", &sharpness[i]) != 1) sharpness[i] = -1;
+                fclose(file);
+            }
+        }
+        std::vector<int> sharp;
+        for (int i = 0; i < (int)frames.size(); i++) {
+            std::vector<float> window;
+            for (int j = std::max(0, i - kBlurWindow); j <= std::min((int)frames.size() - 1, i + kBlurWindow); j++)
+                if (sharpness[j] >= 0) window.push_back(sharpness[j]);
+            if ((sharpness[i] >= 0) && (window.size() >= 3)) {
+                std::nth_element(window.begin(), window.begin() + window.size() / 2, window.end());
+                if (sharpness[i] < kBlurRatio * window[window.size() / 2])
+                    continue;
+            }
+            sharp.push_back(frames[i]);
+        }
+        LOGI("Texturing with %d of %d frames (%d blurred frames left out)",
+             (int)sharp.size(), (int)frames.size(), (int)(frames.size() - sharp.size()));
+        frames = sharp;
+
         Tango3DR_ImageBuffer image;
         image.width = (uint32_t) width;
         image.height = (uint32_t) height;
