@@ -152,6 +152,12 @@ namespace oc {
         return output;
     }
 
+    bool ARCoreService::WillFuse() {
+        if ((mode_ >= HUAWEI_SFM) || IsFaceMode())
+            return false;
+        return google->WillFuse() && CanProducePoints(kMaxPoseDiff);
+    }
+
     ARCoreService::Mode ARCoreService::GetMode() {
         return mode_;
     }

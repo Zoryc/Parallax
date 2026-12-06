@@ -168,12 +168,10 @@ namespace oc {
             job_ms[job_stage++] = (t.tv_sec - job_t0.tv_sec) * 1e3 + (t.tv_nsec - job_t0.tv_nsec) * 1e-6;
         };
 
-        //scoped locks: RunJob catches exceptions, and a hand-locked render_mutex_ would
-        //then stay locked and hang the GL thread in OnDrawFrame
-        {
-            std::lock_guard<std::mutex> render_lock(g_reconstruction->render_mutex_);
-            g_reconstruction->depth.ADD(g_reconstruction->frame_points, g_reconstruction->frame_pose[COLOR_CAMERA], g_reconstruction->frame_image);
-        }
+        //Retango (depth) is only used by the frame jobs, which run one at a time on this
+        //worker, so it needs no render_mutex_ (waiting for the GL thread to finish its
+        //frame cost this stage up to 30 ms)
+        g_reconstruction->depth.ADD(g_reconstruction->frame_points, g_reconstruction->frame_pose[COLOR_CAMERA], g_reconstruction->frame_image);
         job_mark(); //0: Retango ADD
 
         //get data in Tango3DR format

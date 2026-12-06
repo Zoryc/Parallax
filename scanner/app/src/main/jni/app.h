@@ -63,7 +63,29 @@ namespace oc {
         void RectSelection(float x1, float y1, float x2, float y2, bool invert);
 
     private:
+        void CapturePendingFrame();
+        void DropPendingFrame();
         void LogDrawStats(const struct timespec& t0);
+
+        // A frame with fresh depth taken while the worker was busy (GL thread only):
+        // fused as soon as the worker is free, so depth that arrives during a job is not
+        // lost. One deep; a newer one replaces it.
+        struct PendingFrame {
+            Image* image = nullptr;
+            std::vector<glm::vec4> points;
+            glm::mat4 calibration;
+            std::vector<float> distortion;
+            std::vector<glm::mat4> pose;
+            double timestamp = 0;
+            glm::mat4 viewmat;
+        };
+        PendingFrame pending_;
+        std::atomic<bool> dropPending_{false};   // set by Clear/Save, done by the GL thread
+        int pendingCaptured_ = 0, pendingUsed_ = 0, pendingReplaced_ = 0;
+        // ArSession calls outside render_mutex_ (Process) against Clear/OnPause/resize.
+        // Lock order: render_mutex_ before ar_mutex_; never wait for render_mutex_ while
+        // holding ar_mutex_.
+        std::mutex ar_mutex_;
         double drawStatsStart = 0, drawStatsSum = 0, drawStatsMax = 0;
         int drawStatsFrames = 0;
 

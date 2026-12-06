@@ -61,6 +61,7 @@ namespace oc {
     void App::OnSurfaceChanged(int width, int height, bool fullhd) {
         reconstruction.render_mutex_.lock();
         if (ar) {
+            std::lock_guard<std::mutex> ar_lock(ar_mutex_);
             ar->OnDisplayGeometryChanged(0, width, height, fullhd);
         }
         reconstruction.scene.SetupViewPort(width, height);
@@ -71,6 +72,18 @@ namespace oc {
     bool App::OnDrawFrame(bool facemode, float compassYaw, int viewmode, bool anchors, bool grid, bool smooth) {
         struct timespec draw_t0;
         clock_gettime(CLOCK_MONOTONIC, &draw_t0);
+
+        //ArSession_update waits for the next camera frame (up to 33 ms): do it before
+        //render_mutex_, which the frame worker needs to merge its blocks into the scan
+        bool arProcessed = false;
+        if (ar) {
+            std::lock_guard<std::mutex> ar_lock(ar_mutex_);
+            if (reconstruction.paused) {
+                ar->OnResume();
+                reconstruction.paused = false;
+            }
+            arProcessed = ar->Process();
+        }
         reconstruction.render_mutex_.lock();
 
         //clear screen
@@ -118,16 +131,12 @@ namespace oc {
         bool zoomable = (viewmode == 0) || (viewmode == 3);
         if (ar) {
             ar->SetNVScheme(ARCoreCamera::WHITE2BLUE);
-            if (reconstruction.paused) {
-                ar->OnResume();
-                reconstruction.paused = false;
-            }
             if (!oriented && ar->HasCoordinateSystem()) {
                 reconstruction.dataset->WriteYaw(compassYaw);
                 oriented = true;
             }
 
-            if (ar->Process()) {
+            if (arProcessed) {
                 // one threshold for "tracking is back" and "fuse this frame"
                 if (ar->GetPoseDiff() < ARCoreService::kMaxPoseDiff) {
                     reconstruction.lost = false;
@@ -150,22 +159,39 @@ namespace oc {
                         lastFrame = reconstruction.frame_image;
                     }
 
-                    reconstruction.frame_calibration = ar->GetProjection();
-                    reconstruction.frame_distortion = ar->GetDistortion();
-                    // Frames that will be fused get their colour from the full-resolution
-                    // CPU camera image; preview frames only from the cheap GPU readback.
+                    // A frame with fresh depth that came while the worker was busy goes
+                    // first (CapturePendingFrame); it is dropped if recording stopped.
+                    if (dropPending_.exchange(false) || !reconstruction.t3dr_is_running_)
+                        DropPendingFrame();
+                    bool usePending = pending_.image != nullptr;
                     ar->SetRecording(reconstruction.t3dr_is_running_);
-                    reconstruction.frame_image = ar->GetImage();
-                    reconstruction.frame_pose = ar->GetPose();
-                    // AR frame time in seconds (ArFrame_getTimestamp), not process CPU time (R13)
-                    reconstruction.frame_timestamp = ar->GetTimestamp();
-                    reconstruction.frame_viewmat = ar->GetView();
+                    if (usePending) {
+                        reconstruction.frame_calibration = pending_.calibration;
+                        reconstruction.frame_distortion = pending_.distortion;
+                        reconstruction.frame_image = pending_.image;
+                        reconstruction.frame_pose = pending_.pose;
+                        reconstruction.frame_timestamp = pending_.timestamp;
+                        reconstruction.frame_viewmat = pending_.viewmat;
+                        pending_.image = nullptr;
+                        pendingUsed_++;
+                    } else {
+                        reconstruction.frame_calibration = ar->GetProjection();
+                        reconstruction.frame_distortion = ar->GetDistortion();
+                        // Frames that will be fused get their colour from the full-resolution
+                        // CPU camera image; preview frames only from the cheap GPU readback.
+                        reconstruction.frame_image = ar->GetImage();
+                        reconstruction.frame_pose = ar->GetPose();
+                        // AR frame time in seconds (ArFrame_getTimestamp), not process CPU time (R13)
+                        reconstruction.frame_timestamp = ar->GetTimestamp();
+                        reconstruction.frame_viewmat = ar->GetView();
+                    }
 
                     if (!ar->IsFaceMode()) {
 
                         // R13: no more dropping a frame every 10 "seconds" while
                         // static_meshes_ is empty (always, while scanning).
-                        if (ar->GetPoseDiff() < maxDiff) {
+                        // (A pending frame passed the pose check when it was taken.)
+                        if (usePending || (ar->GetPoseDiff() < maxDiff)) {
                             if (reconstruction.t3dr_is_running_) {
                                 reconstruction.event_mutex_.lock();
                                 sprintf(reconstruction.pose_feedback, "");
@@ -174,7 +200,12 @@ namespace oc {
 
                             reconstruction.frame_sparse = ar->GetMode() == ARCoreService::HUAWEI_SFM;
                             if (reconstruction.t3dr_is_running_) {
-                                reconstruction.frame_points = ar->GetPointCloud(maxDiff);
+                                if (usePending) {
+                                    reconstruction.frame_points.swap(pending_.points);
+                                    pending_.points.clear();
+                                } else {
+                                    reconstruction.frame_points = ar->GetPointCloud(maxDiff);
+                                }
 
                                 int scale = reconstruction.frame_image->GetWidth() / 360;
                                 if (reconstruction.request_image) {
@@ -261,6 +292,10 @@ namespace oc {
                     if (lastFrame) {
                         delete lastFrame;
                     }
+                } else if (ar->WillFuse()) {
+                    //the worker is busy and this frame has fresh depth: keep it for the
+                    //worker instead of losing it (ARCore does not keep old depth frames)
+                    CapturePendingFrame();
                 }
             } else {
                 reconstruction.lost = true;
@@ -351,6 +386,36 @@ namespace oc {
         return output;
     }
 
+    void App::CapturePendingFrame() {
+        //GetImage before GetPointCloud: ARCore fuses only frames whose colour is the CPU image
+        Image* image = ar->GetImage();
+        std::vector<glm::vec4> points = ar->GetPointCloud(ARCoreService::kMaxPoseDiff);
+        if (points.empty()) {
+            delete image;
+            return;
+        }
+        if (pending_.image) {
+            pendingReplaced_++; //the worker did not get to the previous one in time
+            delete pending_.image;
+        }
+        pending_.image = image;
+        pending_.points.swap(points);
+        pending_.calibration = ar->GetProjection();
+        pending_.distortion = ar->GetDistortion();
+        pending_.pose = ar->GetPose();
+        pending_.timestamp = ar->GetTimestamp();
+        pending_.viewmat = ar->GetView();
+        pendingCaptured_++;
+    }
+
+    void App::DropPendingFrame() {
+        if (pending_.image) {
+            delete pending_.image;
+            pending_.image = nullptr;
+        }
+        pending_.points.clear();
+    }
+
     void App::LogDrawStats(const struct timespec& t0) {
         //once per second (logcat tag 3DScanDraw): frames drawn, CPU time in OnDrawFrame,
         //scan blocks drawn per frame, GPU buffer uploads (review P1)
@@ -367,10 +432,15 @@ namespace oc {
             BlockBuffers::Stats stats = blocks.TakeStats();
             __android_log_print(ANDROID_LOG_INFO, "3DScanDraw",
                                 "%.1f fps, OnDrawFrame avg %.1f ms max %.1f ms, %d block draws/frame, "
-                                "%zu blocks in GPU buffers, %d uploads (%.1f MB)",
+                                "%zu blocks in GPU buffers, %d uploads (%.1f MB); pending frames "
+                                "%d taken, %d fused, %d replaced",
                                 drawStatsFrames / (now - drawStatsStart), drawStatsSum / drawStatsFrames,
                                 drawStatsMax, stats.draws / glm::max(1, drawStatsFrames), stats.blocks,
-                                stats.uploads, stats.uploadBytes / 1048576.0);
+                                stats.uploads, stats.uploadBytes / 1048576.0,
+                                pendingCaptured_, pendingUsed_, pendingReplaced_);
+            pendingCaptured_ = 0;
+            pendingUsed_ = 0;
+            pendingReplaced_ = 0;
             drawStatsStart = now;
             drawStatsFrames = 0;
             drawStatsSum = 0;
@@ -417,7 +487,11 @@ namespace oc {
     void App::OnClearButtonClicked() {
         reconstruction.binder_.Acquire();
         reconstruction.render_mutex_.lock();
-        if (ar) ar->Clear();
+        if (ar) {
+            std::lock_guard<std::mutex> ar_lock(ar_mutex_);
+            ar->Clear();
+        }
+        dropPending_ = true;
         reconstruction.frame_index = 0;
         reconstruction.scan.Clear();
         reconstruction.request_newprojection = true;
@@ -443,9 +517,12 @@ namespace oc {
     }
 
     void App::OnPause() {
-        if (ar && !reconstruction.paused) {
-            ar->OnPause();
-            reconstruction.paused = true;
+        if (ar) {
+            std::lock_guard<std::mutex> ar_lock(ar_mutex_);
+            if (!reconstruction.paused) {
+                ar->OnPause();
+                reconstruction.paused = true;
+            }
         }
     }
 
@@ -551,7 +628,11 @@ namespace oc {
         reconstruction.render_mutex_.lock();
         int count = 0;
         if (ar && ar->IsFaceMode()) {
-            Mesh face = ar->GetFace();
+            Mesh face;
+            {
+                std::lock_guard<std::mutex> ar_lock(ar_mutex_);
+                face = ar->GetFace();
+            }
             count = face.vertices.size();
             face.image = reconstruction.frame_image;
 
@@ -578,7 +659,11 @@ namespace oc {
             for (Mesh& m : reconstruction.scene.static_meshes_)
                 count += m.vertices.size();
 
-            if (ar) ar->Clear();
+            if (ar) {
+                std::lock_guard<std::mutex> ar_lock(ar_mutex_);
+                ar->Clear();
+            }
+            dropPending_ = true;
             reconstruction.scan.Clear();
             for (Mesh& m : reconstruction.scene.static_meshes_)
                 m.Destroy();

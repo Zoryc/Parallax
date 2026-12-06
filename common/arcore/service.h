@@ -89,6 +89,11 @@ namespace oc {
         // the CPU-image colour (otherwise inferred; see ARCore::WillFuse).
         void SetRecording(bool on);
 
+        // True when this frame has fresh depth that a recording scan would fuse now
+        // (ARCore with the Depth API only; the recording state is the one last given to
+        // SetRecording). app.cc uses it to keep such a frame while the worker is busy.
+        bool WillFuse();
+
     private:
         // The checks GetPointCloud makes before it asks for points (active anchors, pose
         // difference); GetImage uses them so it converts the CPU image only for frames
