@@ -132,7 +132,8 @@ The ARCore back end logs under two tags:
   unavailable frames; smoothed-depth acquisitions; for the last fused frame: depth size, pixels with
   depth ("valid"), pixels at confidence >= 128 ("conf"), fused points ("pts"), hole-filled, outlier
   and range rejects; the smoothed confident-pixel share ("coverage") and new-depth rate ("rate"); camera
-  angular and linear speed; the hint shown; colour frames per second taken from the CPU image.
+  angular and linear speed; the hint shown; colour frames per second taken from the CPU image and
+  the time to convert one; the current texture intrinsics (to see how far autofocus moves them).
 
 To try other ARCore configurations without rebuilding (read when a session starts; debuggable or not):
 
@@ -144,7 +145,13 @@ To try other ARCore configurations without rebuilding (read when a session start
 `depth=off|auto|raw`, `focus=fixed|auto|default`, `plane=on|off`, `cam=<index from the
 3DScanConfig list>` or `cam=-1` (ARCore's default config), `cpuimage=0|1` (texture frames from the
 GPU readback or the CPU image). App defaults: AUTOMATIC depth (raw depth and confidence are fused),
-autofocus, no plane finding, the camera config with the largest CPU image, CPU-image texture frames.
+autofocus, no plane finding, the camera config with the largest CPU image up to 1920 px on the long
+side, CPU-image texture frames of 1080 x 1920 (the old "fullHD" size: reconstr.cc, app.cc and
+postproc/texturize.cc expect multiples of 360 x 640).
+
+Texture frames in the dataset now come with `<n>.shp` (sharpness, used to leave out motion-blurred
+frames) and `<n>.cal` (that frame's cx cy fx fy; ApplyFrames sets them per frame because autofocus
+moves them: up to 0.45 % between sessions on the S20 FE).
 
 ## Emulator
 
@@ -276,7 +283,8 @@ the original 2022 GitHub release (ARCore SDK 1.31, private depth mode 4):
 
 ### Phone test, 2026-12-06: step 2 (camera-only depth and texture), S20 FE
 
-Same phone, debug builds, one fixed scene (a desk corner), scanned about a minute each, slowly, in
+Measured with 6fe398c, whose texture frames were 1008 × 2154; since the review fixes they are
+1080 × 1920 (same CPU image, x upsampled 1.2× instead of 1.12×, y 1:1). Same phone, debug builds, one fixed scene (a desk corner), scanned about a minute each, slowly, in
 the same light, saved with the default settings ("realtime", 2 cm). Scans and logcats are in
 `scans/<timestamp>/` (not committed).
 

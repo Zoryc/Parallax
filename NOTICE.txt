@@ -154,3 +154,13 @@ fee, and encourage the use of this source code as a component to
 supporting the PNG file format in commercial products.  If you use this
 source code in a product, acknowledgment is not required but would be
 appreciated.
+
+============================================================================
+3DLiveScanner fork by RoellinRacing (depth cleaning)
+============================================================================
+Parts of common/arcore/arcore.cc (ReadDepthPixel, ReadConfidencePixel,
+FilterAutomaticDepth, the fresh-depth-timestamp check and the depth telemetry
+counters) are adapted from https://github.com/RoellinRacing/3DLiveScanner
+commit efea2742edcb3908ce8219fdb402a041e786644e ("fix: fuse clean ARCore
+depth frames", 2026-08-29), licensed under the Apache License 2.0 like this
+repository.
