@@ -131,6 +131,43 @@ the share of open (boundary) edges, non-manifold edges, area, and a texture-shar
 (variance of the Laplacian over used texels) per texture. Scans go to `scans/<timestamp>/`, which is
 not committed.
 
+### Fusion rate, storage and export tools (step 4)
+
+Where files are: the **live dataset** (per-frame `.jpg/.mat/.tms/.pcl/.bin`, `state.txt`, the model
+written at save) is in app-specific storage, `/sdcard/Android/data/com.lvonasek.arcore3dscanner/files/dataset`
+(readable with `adb pull`, deleted on uninstall). Finished models still go to
+`/sdcard/Documents/3D Live Scanner/<name>.obj/` (moved there with `IO.move`, copy + delete across
+mounts), and "post-process later" datasets to `Documents/3D Live Scanner/<name>.dataset/`. The old
+`Documents/3D Live Scanner/dataset` is hidden in the list and deleted when the next scan starts (if this
+install can delete it; one created by another install cannot be, and stays hidden).
+
+Debug properties, read when the app process starts (any build):
+
+```powershell
+& $adb -s <serial> shell setprop debug.scanner.dataset documents   # or files; '' = external (default)
+& $adb -s <serial> shell setprop debug.scanner.dataset_sync 1      # dataset writes on the frame worker; '' = writer thread
+```
+
+Logcat tags: `3DScanJob` (one line per fused frame: stage times; `writer queue` = jobs waiting on the
+`3dr-writer` thread), `3DScanDraw` (once per second: fps, CPU time of `OnDrawFrame`, block draws per
+frame, blocks in GPU buffers and uploads, pending frames taken/fused/replaced), `3DScanDepth` (step 2).
+`3DScanDepth`'s "fused" counts depth frames turned into points on the GL thread, including pending
+frames that a newer one replaced; the number of `3DScanJob` lines is the number actually fused.
+
+```powershell
+python tools\scan_log_stats.py scans\<t>\logcat.txt        # fusion rate while moving, stage medians, fps
+python tools\check_export.py model.glb model.ply --obj model.obj
+powershell -ExecutionPolicy Bypass -File tools\export_check\run.ps1 -Serial <serial> -Model <dir>\<name>.obj -Out <dir>\export
+```
+
+`scan_log_stats.py` reports, per app process that scanned: seconds with depth motion (at least 1 new
+raw depth frame/s at >= 20 fps), the median new and fused frames/s over them, the share of new depth
+frames fused, the number of fused frames, the median of each `3DScanJob` stage, the writer queue, JPEG
+time and the draw rate. `export_check/run.ps1` compiles the exporter as a command-line tool with the NDK
+(after an app build, for the libpng/libjpeg-turbo `.a` files), runs it on the phone in
+`/data/local/tmp/export_check` (removed afterwards) and pulls the `.glb`/`.ply`. `check_export.py` checks
+their structure (see its docstring); it is not the Khronos glTF validator.
+
 ### Depth and camera diagnostics (step 2)
 
 The ARCore back end logs under two tags:
@@ -480,3 +517,95 @@ during the scan (fx 1459.4, fy 1450.6, cx 971.3, cy 533.0 every second).
 - Cold start with the camera permission revoked (`pm revoke ... CAMERA`): the system permission
   dialog appears over the file manager; after "allow" the model list loads. No crash.
 
+
+### Step 4 "speed, storage, exits, export" (branch `claude/step4-speed-911dab`)
+
+What changed (details in the commit messages):
+
+- **Live dataset in app-specific storage** (`8ce4641`): `getExternalFilesDir(null)/dataset` instead of
+  `Documents/3D Live Scanner/dataset`; finished models are moved to Documents with `IO.move` (copy +
+  delete across mounts). See "Fusion rate, storage and export tools" above.
+- **Asynchronous dataset writes** (`9d42194`, review P3): one `3dr-writer` thread writes the per-frame
+  files (JPEG encode included) from copies; readers flush first. Also: Undo fuses every frame with its own
+  `.tms` intrinsics (scaled to the 1/3 image); `ARCoreService::kMaxPoseDiff` is the one pose-difference
+  threshold; the last native `exit()` calls (`tango/texturize.cc`, `gl/renderer.cc`) report through
+  `oc::Errors` and return false (`grep -rn "exit(" common scanner/app/src/main/jni` finds none).
+- **VBOs per grid block** (`f64cf58`, P1); the P2 `const&` accessors came in step 3.
+- **Depth that arrives while the worker is busy is kept** (`a1eb0ae`): one pending frame on the GL
+  thread; `ArSession_update` outside `render_mutex_` (new `ar_mutex_`); Retango without `render_mutex_`.
+- **Export** (`21b5436`, R15): model Share menu > "glTF binary (.glb)" / "PLY binary (.ply)", written
+  into the model's folder in Documents. Mesh decimation (meshoptimizer) is not done.
+
+Build: debug and release, 16 KB check 18/18, `lintDebug` 0 errors / 219 warnings (as before).
+
+#### Phone test, 2026-12-06 16:18-17:20 (S20 FE, release builds; evidence in `scans/20261206_step4/`)
+
+Fusion rate, release builds, desk corner scanned the same way (`tools/scan_log_stats.py`, seconds with
+depth motion; "share" = fused / new raw depth frames over those seconds):
+
+| run | build / setting | new depth/s | fused/s | share | job median | texture-frame stage | JPEG |
+|---|---|---|---|---|---|---|---|
+| baseline desk scan | 0f87e3b (step 2+3 merged) | 8.0 | 2.9 | 32 % | 306 ms | 151 ms | 78 ms |
+| rate run | f64cf58, `dataset=documents`, `dataset_sync=1` | 5.8 | 2.0 | 30 % | 264 ms | 132 ms | 68 ms |
+| rate run | f64cf58, external storage, sync writes | 7.7 | 4.8 | 56 % | 104 ms | 43 ms | 37 ms |
+| rate run | f64cf58, internal `filesDir`, sync writes | 8.3 | 3.9 | 42 % | 159 ms | 42 ms | 36 ms |
+| desk scan | f64cf58 (external, async writes) | 7.6 | 4.8 | 63 % | 95 ms | 5 ms | 50 ms (writer) |
+| rate run | a1eb0ae (+ pending frame, shorter locks) | 7.9 | 6.8 | 81 % | 30 ms | 2 ms | 38 ms (writer) |
+| **desk scan** | **21b5436 (final)** | **7.7** | **6.8** | **84 %** | **39 ms** | 3 ms | 38 ms (writer) |
+| long scan, 2 min | 21b5436 | 7.5 | 6.8 | 85 % | 48 ms | 2 ms | 39 ms (writer) |
+
+- Storage: a dataset file costs about 25 ms in Documents and under 1 ms in either app-specific
+  location (point-cloud stage 30-36 ms -> 1 ms; texture-frame stage minus JPEG 54-73 ms -> 5-6 ms).
+  External and internal app storage cost the same; the difference in their job totals is in the
+  Tango3DR and merge stages (scene size and lock waits, not I/O). External storage is the default
+  because `adb pull` can read it.
+- The remaining job is almost only `Tango3DR_update` (33-41 ms median). The other 15 % of new depth
+  frames are mostly ones that ARCore reports less than 100 ms after the last fused one (the
+  `kMinFusedIntervalNs` throttle). 3DScanJob lines per scan: 184 (baseline, 73 s) -> 287 (final, 46 s).
+- Writer queue: median 5 jobs (one frame), at most 10 of 16; the frame worker never waited for it long
+  (texture-frame stage 2-5 ms).
+
+Desk corner models (`tools/mesh_stats.py`, `mesh_stats.txt`; the merged scan is the debug build
+from "step 2 + step 3 merged"):
+
+| | merged 062511 (debug) | baseline 162110 | f64cf58 162432 | final 170946 | long 171954 |
+|---|---|---|---|---|---|
+| triangles | 28,625 | 32,365 | 30,325 | 37,601 | 109,396 |
+| components (largest share) | 6 (92.0 %) | 1 (100 %) | 3 (97.2 %) | 4 (97.0 %) | 8 (96.0 %) |
+| open-edge share | 7.32 % | 4.86 % | 4.98 % | 5.69 % | 3.60 % |
+| area | 16.3 m² | 18.6 m² | 16.9 m² | 20.8 m² | 62.7 m² |
+| texture `lap_var` / `grad_mean` | 395 / 2.68 | 347 / 2.62 | 381 / 2.46 | 351 / 2.24 | 475 / 3.11 |
+| texture frames used | 66 of 69 | 167 of 184 | 227 of 251 | 274 of 287 | 634 of 680 |
+| post-processing (texturing) | | 40 s | 61 s | 47 s | 141 s |
+
+The final scan covered 12 % more area than the baseline; geometry and texture sharpness are in the
+same range (no regression, no clear gain: more frames per area do not sharpen the four 2048 px atlases
+on their own). Texturing time grows with the number of frames.
+
+Rendering (`3DScanDraw` / `3DScanDepth` fps, scanning seconds):
+
+| | median fps | 10th percentile | seconds >= 27 fps |
+|---|---|---|---|
+| baseline desk scan | 29.0 | 27.1 | 92 % |
+| final desk scan | 29.2 | 27.1 | 91 % |
+| long scan (206 blocks, 109k triangles) | 29.0 | 25.2 | 83 % |
+
+The scan is drawn from GPU buffers (uploads only for changed blocks, e.g. 3 MB/s while blocks change,
+0 otherwise). The dips in the long scan (single frames of 120-660 ms in 12 of 114 s) come with the
+higher fusion rate: each fused frame converts the CPU camera image on the GL thread (about 20 ms), now
+6.8 times per second instead of 2.9. Moving that conversion off the GL thread is the next step for a
+steady 30 fps.
+
+Other checks:
+- No crash, ANR or native error in any run.
+- Threads while scanning: 90-91 (baseline) and 86-92 (step 4) flat, including a 2-minute scan; one more
+  thread (`3dr-writer`); `3dr-worker` 8 as before. PSS 331-434 MB while scanning.
+- Storage: the new scans appear in `Documents/3D Live Scanner/<name>.obj/`; the baseline model saved
+  with the old build appears in the list of the new build; an older model (062511, 85,875 vertices)
+  opens with its textures.
+- Export through the UI: `20261206_170946.glb` (10.6 MB, 4 primitives, 37,601 triangles, 4 PNG
+  textures) and `.ply` (1.0 MB, 20,288 vertices) in the model folder; `tools/check_export.py`: all
+  checks pass, triangle count and bounding box equal to the OBJ. Not opened in Blender here, and the
+  Khronos glTF validator was not run (see the step 4 notes).
+- A legacy `Documents/3D Live Scanner/dataset` created by another install cannot be deleted by this
+  one (only its own files are visible to it); it stays hidden in the list.
