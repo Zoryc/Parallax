@@ -176,6 +176,8 @@
         <item>Dialogue Android</item>
         <item>Convertisseur en ligne</item>
         <item>Sketchfab</item>
+        <item>glTF binary (.glb)</item>
+        <item>PLY binary (.ply)</item>
     </string-array>
 
     <!-- Branded apps texts !-->

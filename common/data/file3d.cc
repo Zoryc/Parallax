@@ -449,7 +449,9 @@ namespace oc {
                 }
                 LOGI("Loading material %s", filepath.c_str());
                 FILE* mtl = fopen(filepath.c_str(), "r");
-                while (true) {
+                if (!mtl)
+                    LOGE("Material %s not readable: untextured model", filepath.c_str());
+                while (mtl) {
                     if (!fgets(buffer, 1024, mtl))
                         break;
                     std::string sbuf = buffer;
@@ -474,7 +476,7 @@ namespace oc {
                         keyToFile[key] = imgFile;
                     }
               }
-              fclose(mtl);
+              if (mtl) fclose(mtl);
             } else {
               fclose(file);
               file = fopen(path.c_str(), "r");

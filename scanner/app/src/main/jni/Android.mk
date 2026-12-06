@@ -30,7 +30,7 @@ LOCAL_SRC_FILES := ../../../../../common/arcore/arcore.cc \
                    ../../../../../common/editor/selector.cc \
                    ../../../../../common/exporter/csvposes.cc \
                    ../../../../../common/exporter/exporter.cc \
-                   ../../../../../common/exporter/floorpln.cc \
+                   ../../../../../common/exporter/floorpln.cc                    ../../../../../common/exporter/meshformats.cc \
                    ../../../../../common/gl/blockbuffers.cc                    ../../../../../common/gl/camera.cc \
                    ../../../../../common/gl/glsl.cc \
                    ../../../../../common/gl/renderer.cc \

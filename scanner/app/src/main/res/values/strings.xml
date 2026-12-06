@@ -184,6 +184,8 @@
         <item>Android dialog</item>
         <item>Online convertor</item>
         <item>Sketchfab</item>
+        <item>glTF binary (.glb)</item>
+        <item>PLY binary (.ply)</item>
     </string-array>
 
     <string-array name="empty">

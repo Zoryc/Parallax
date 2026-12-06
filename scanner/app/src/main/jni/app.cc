@@ -4,6 +4,7 @@
 #include <arcore/service.h>
 #include <exporter/csvposes.h>
 #include <exporter/floorpln.h>
+#include <exporter/meshformats.h>
 #include <postproc/optimizer.h>
 #include <postproc/poisson.h>
 #include <postproc/texturize.h>
@@ -1227,6 +1228,12 @@ Java_com_lvonasek_arcore3dscanner_main_JNI_takeErrorBytes(JNIEnv* env, jclass) {
   if (bytes == nullptr) return nullptr;
   env->SetByteArrayRegion(bytes, 0, (jsize) message.length(), reinterpret_cast<const jbyte*>(message.c_str()));
   return bytes;
+}
+
+JNIEXPORT jboolean JNICALL
+Java_com_lvonasek_arcore3dscanner_main_JNI_exportModel(JNIEnv* env, jclass, jbyteArray input, jbyteArray output) {
+    //independent of the scan state (a saved model), so no locks
+    return (jboolean) oc::MeshFormats::Convert(jbyteArray2string(env, input), jbyteArray2string(env, output));
 }
 
 JNIEXPORT void JNICALL

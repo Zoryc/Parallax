@@ -82,6 +82,12 @@ public class JNI
   // Last native error ("ERROR <call> (<code>)") and clears it; empty if there was none
   private static native byte[] takeErrorBytes();
 
+  /**
+   * Writes the OBJ model `input` as `output`: glTF 2.0 binary (.glb, textures embedded)
+   * or binary PLY with vertex colours (.ply). False on failure (see takeError()).
+   */
+  public static native boolean exportModel(byte[] input, byte[] output);
+
   // Last native error if it is less than 10 s old (does not clear it); empty otherwise
   private static native byte[] recentErrorBytes();
 
