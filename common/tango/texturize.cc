@@ -49,23 +49,29 @@ namespace oc {
 
         // Variance of the Laplacian of the luma on a 4x subsampled grid: a standard
         // focus / motion-blur measure (higher = sharper), like the texture measure in tools/mesh_stats.py.
-        float ReadValue(Dataset* dataset, int index, const char* extension) {
-            float value = -1;
-            FILE* file = fopen(dataset->GetFileName(index, extension).c_str(), "r");
+        // <frame>.tms holds "timestamp sharpness cx cy fx fy" (step 2); older datasets only
+        // the timestamp. One file instead of three: every file created in the dataset on
+        // shared storage costs about 25 ms on the S20 FE, on the frame worker.
+        // Returns how many values were read (1 = old dataset).
+        int ReadFrameInfo(Dataset* dataset, int index, double* values) {
+            int count = 0;
+            FILE* file = fopen(dataset->GetFileName(index, ".tms").c_str(), "r");
             if (file) {
-                if (fscanf(file, "%f", &value) != 1) value = -1;
+                while ((count < 6) && (fscanf(file, "%lf", &values[count]) == 1))
+                    count++;
                 fclose(file);
             }
-            return value;
+            return count;
         }
 
         // Frames of the whole dataset (0..count-1) minus the motion-blurred ones (see
-        // kBlurRatio). Datasets without .shp files (older scans) keep all frames.
+        // kBlurRatio). Datasets without sharpness values (older scans) keep all frames.
         std::vector<int> LeaveOutBlurredFrames(Dataset* dataset, int count) {
             std::vector<float> sharpness(count);
             std::vector<glm::mat4> pose(count);
             for (int i = 0; i < count; i++) {
-                sharpness[i] = ReadValue(dataset, i, ".shp");
+                double info[6];
+                sharpness[i] = ReadFrameInfo(dataset, i, info) >= 2 ? (float)info[1] : -1.0f;
                 pose[i] = dataset->ReadPose(i)[COLOR_CAMERA];
             }
             std::vector<bool> blurred(count, false);
@@ -141,20 +147,9 @@ namespace oc {
         WriteFrameJpeg(image, dataset->GetFileName(poses, ".jpg"), kTextureFrameJpegQuality);
         clock_gettime(CLOCK_MONOTONIC, &t1);
 
-        //save sharpness (used by ApplyFrames to leave out blurred frames)
+        //sharpness (used by ApplyFrames to leave out blurred frames)
         float value = Sharpness(image);
         clock_gettime(CLOCK_MONOTONIC, &t2);
-        FILE* sharpness = fopen(dataset->GetFileName(poses, ".shp").c_str(), "w");
-        if (sharpness) {
-            fprintf(sharpness, "%f", value);
-            fclose(sharpness);
-        }
-        //save this frame's intrinsics (autofocus moves them; ApplyFrames uses them per frame)
-        FILE* calibration = fopen(dataset->GetFileName(poses, ".cal").c_str(), "w");
-        if (calibration) {
-            fprintf(calibration, "%f %f %f %f", camera->cx, camera->cy, camera->fx, camera->fy);
-            fclose(calibration);
-        }
         LOGI("texture frame %d: %dx%d, jpeg %.0f ms, sharpness %.0f (%.0f ms)", poses, image->GetWidth(),
              image->GetHeight(), (t1.tv_sec - t0.tv_sec) * 1e3 + (t1.tv_nsec - t0.tv_nsec) * 1e-6, value,
              (t2.tv_sec - t1.tv_sec) * 1e3 + (t2.tv_nsec - t1.tv_nsec) * 1e-6);
@@ -162,10 +157,13 @@ namespace oc {
         //save transform
         dataset->WritePose(poses, matrix);
 
-        //save timestamp
+        //save timestamp, sharpness and this frame's intrinsics (autofocus moves them;
+        //ApplyFrames uses them per frame)
         FILE* file = fopen(dataset->GetFileName(poses, ".tms").c_str(), "w");
-        fprintf(file, "%lf", timestamp);
-        fclose(file);
+        if (file) {
+            fprintf(file, "%lf %f %lf %lf %lf %lf", timestamp, value, camera->cx, camera->cy, camera->fx, camera->fy);
+            fclose(file);
+        }
 
         //save state
         poses++;
@@ -236,14 +234,15 @@ namespace oc {
             t3dr_image_pose.translation[1] *= scale;
             t3dr_image_pose.translation[2] *= scale;
 
-            //this frame's intrinsics (datasets before step 2 have no .cal: last frame's)
-            FILE* calibration = fopen(dataset->GetFileName(frames[i], ".cal").c_str(), "r");
-            if (calibration) {
+            //this frame's intrinsics (datasets before step 2: the last frame's, from state)
+            double info[6];
+            if (ReadFrameInfo(dataset, frames[i], info) == 6) {
                 Tango3DR_CameraCalibration frameCamera = camera;
-                if (fscanf(calibration, "%lf %lf %lf %lf", &frameCamera.cx, &frameCamera.cy,
-                           &frameCamera.fx, &frameCamera.fy) == 4)
-                    Tango3DR_TexturingContext_setColorCalibration(context, &frameCamera);
-                fclose(calibration);
+                frameCamera.cx = info[2];
+                frameCamera.cy = info[3];
+                frameCamera.fx = info[4];
+                frameCamera.fy = info[5];
+                Tango3DR_TexturingContext_setColorCalibration(context, &frameCamera);
             }
             Tango3DR_Status ret = Tango3DR_updateTexture(context, &image, &t3dr_image_pose);
             if (ret != TANGO_3DR_SUCCESS)

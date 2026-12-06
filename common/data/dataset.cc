@@ -73,6 +73,12 @@ namespace oc {
     }
 
     void Dataset::WriteDistortion(std::vector<float> data) {
+        // Called for every fused frame with the same values (ARCore reports none); a file
+        // create on shared storage costs about 25 ms, so write only when it changes.
+        if (distortion_written && (data == written_distortion))
+            return;
+        written_distortion = data;
+        distortion_written = true;
         FILE* file = fopen((dataset + "/distortion.txt").c_str(), "w");
         fprintf(file, "%d\n", (int)data.size());
         for (int i = 0; i < data.size(); i++) {

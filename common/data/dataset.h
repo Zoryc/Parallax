@@ -58,6 +58,11 @@ namespace oc {
 
     private:
         std::string dataset;
+
+    private:
+        // last distortion written by this object: distortion.txt is rewritten only on change
+        std::vector<float> written_distortion;
+        bool distortion_written = false;
     };
 }
 #endif
