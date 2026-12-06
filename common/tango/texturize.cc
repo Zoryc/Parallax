@@ -11,7 +11,8 @@ namespace oc {
     namespace {
         // Texture frames are written here, on the reconstruction worker thread (not the
         // render thread). 95 instead of image.cc's 85: these JPEGs are the only colour
-        // source for the final texture. 4:2:0 chroma: the camera image is 4:2:0 already.
+        // source for the final texture. Chroma must stay 4:4:4: Image::JPG2YUV, which feeds
+        // the frames to Tango3DR texturing, assumes full-size U and V planes.
         const int kTextureFrameJpegQuality = 95;
 
         // A frame is left out of texturing when it is much blurrier than the frames
@@ -26,7 +27,7 @@ namespace oc {
             unsigned char* dst = nullptr;
             unsigned long size = 0;
             int ret = tjCompress2(handle, image->GetData(), image->GetWidth(), 0, image->GetHeight(),
-                                  TJPF_RGBA, &dst, &size, TJSAMP_420, quality, TJFLAG_BOTTOMUP | TJFLAG_FASTDCT);
+                                  TJPF_RGBA, &dst, &size, TJSAMP_444, quality, TJFLAG_BOTTOMUP | TJFLAG_FASTDCT);
             bool ok = false;
             if (ret == 0 && dst) {
                 FILE* file = fopen(filename.c_str(), "wb");
