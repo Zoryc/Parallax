@@ -21,7 +21,6 @@ namespace oc {
         Tango3DR_Pose Extract3DRPose(glm::mat4 matrix);
         std::string GetEvent() { return event; }
         int GetLatestIndex(Dataset* dataset);
-        double GetTimestamp(Dataset* dataset, int index);
         int GetWidth() { return width; }
         int GetHeight() { return height; }
         bool Init(std::string filename, bool verbose, bool ignoreConfig);

@@ -1,5 +1,6 @@
 #include <algorithm>
 #include <sstream>
+#include <sys/stat.h>
 #include <time.h>
 #include <turbojpeg.h>
 #include "data/file3d.h"
@@ -74,6 +75,12 @@ namespace oc {
                 sharpness[i] = ReadFrameInfo(dataset, i, info) >= 2 ? (float)info[1] : -1.0f;
                 pose[i] = dataset->ReadPose(i)[COLOR_CAMERA];
             }
+            //a neighbour only counts as cover if its JPEG exists and is not empty
+            std::vector<bool> readable(count, false);
+            for (int i = 0; i < count; i++) {
+                struct stat info;
+                readable[i] = (stat(dataset->GetFileName(i, ".jpg").c_str(), &info) == 0) && (info.st_size > 0);
+            }
             std::vector<bool> blurred(count, false);
             for (int i = 0; i < count; i++) {
                 std::vector<float> window;
@@ -89,7 +96,7 @@ namespace oc {
                 bool covered = false;
                 for (int j = std::max(0, i - kBlurWindow); blurred[i] && !covered &&
                                                            (j <= std::min(count - 1, i + kBlurWindow)); j++) {
-                    if ((j == i) || blurred[j]) continue;
+                    if ((j == i) || blurred[j] || !readable[j]) continue;
                     float distance = glm::distance(glm::vec3(pose[i][3]), glm::vec3(pose[j][3]));
                     glm::quat a = glm::quat_cast(glm::mat3(pose[i]));
                     glm::quat b = glm::quat_cast(glm::mat3(pose[j]));
@@ -243,6 +250,9 @@ namespace oc {
                 frameCamera.fx = info[4];
                 frameCamera.fy = info[5];
                 Tango3DR_TexturingContext_setColorCalibration(context, &frameCamera);
+            } else {
+                //no per-frame intrinsics: the state calibration, not the previous frame's
+                Tango3DR_TexturingContext_setColorCalibration(context, &camera);
             }
             Tango3DR_Status ret = Tango3DR_updateTexture(context, &image, &t3dr_image_pose);
             if (ret != TANGO_3DR_SUCCESS)
@@ -280,14 +290,6 @@ namespace oc {
     int TangoTexturize::GetLatestIndex(Dataset* dataset) {
         UpdatePoses(dataset);
         return poses - 1;
-    }
-
-    double TangoTexturize::GetTimestamp(Dataset* dataset, int index) {
-        double timestamp = 0;
-        FILE* file = fopen(dataset->GetFileName(index, ".tms").c_str(), "r");
-        fscanf(file, "%lf", &timestamp);
-        fclose(file);
-        return timestamp;
     }
 
     bool TangoTexturize::Init(std::string filename, bool verbose, bool ignoreConfig) {

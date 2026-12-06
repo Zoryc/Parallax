@@ -77,14 +77,17 @@ namespace oc {
         // create on shared storage costs about 25 ms, so write only when it changes.
         if (distortion_written && (data == written_distortion))
             return;
-        written_distortion = data;
-        distortion_written = true;
         FILE* file = fopen((dataset + "/distortion.txt").c_str(), "w");
+        if (!file)
+            return;
         fprintf(file, "%d\n", (int)data.size());
         for (int i = 0; i < data.size(); i++) {
             fprintf(file, "%f\n", data[i]);
         }
-        fclose(file);
+        if (fclose(file) == 0) {
+            written_distortion = data;
+            distortion_written = true;
+        }
     }
 
     void Dataset::WritePose(int index, std::vector<glm::mat4> pose) {
