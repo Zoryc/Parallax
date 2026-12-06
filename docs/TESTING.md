@@ -113,6 +113,39 @@ the share of open (boundary) edges, non-manifold edges, area, and a texture-shar
 (variance of the Laplacian over used texels) per texture. Scans go to `scans/<timestamp>/`, which is
 not committed.
 
+### Depth and camera diagnostics (step 2)
+
+The ARCore back end logs under two tags:
+
+```powershell
+& $adb -s <serial> logcat -v time -s 3DScanConfig 3DScanDepth
+```
+
+- `3DScanConfig` (once per session): every back-camera config ARCore offers (CPU image size, GPU
+  texture size, fps range, camera id), the config in use, depth-mode support, the session config
+  (depth mode, focus, plane finding), and for the first colour frame the CPU image size, its
+  intrinsics, and an "intrinsics check" line. That line compares where ARCore maps the CPU image's
+  principal point and focal length in display NDC with the display projection matrix that
+  `Reconstruction::GetCalibration` uses. Both must agree for the texture frames to line up.
+- `3DScanDepth` (once per second of camera time): frame rate; tracking state and failure reason;
+  new raw depth frames per second ("new") and those fused ("fused"); reprojected ("repeat") and
+  unavailable frames; smoothed-depth acquisitions; for the last fused frame: depth size, pixels with
+  depth ("valid"), pixels at confidence >= 128 ("conf"), fused points ("pts"), hole-filled, outlier
+  and range rejects; the smoothed confident-pixel share ("coverage") and new-depth rate ("rate"); camera
+  angular and linear speed; the hint shown; colour frames per second taken from the CPU image.
+
+To try other ARCore configurations without rebuilding (read when a session starts; debuggable or not):
+
+```powershell
+& $adb -s <serial> shell setprop debug.scanner.arcfg "depth=raw,focus=fixed,plane=on,cam=-1,cpuimage=0"
+& $adb -s <serial> shell setprop debug.scanner.arcfg "''"     # back to the app defaults
+```
+
+`depth=off|auto|raw`, `focus=fixed|auto|default`, `plane=on|off`, `cam=<index from the
+3DScanConfig list>` or `cam=-1` (ARCore's default config), `cpuimage=0|1` (texture frames from the
+GPU readback or the CPU image). App defaults: AUTOMATIC depth (raw depth and confidence are fused),
+autofocus, no plane finding, the camera config with the largest CPU image, CPU-image texture frames.
+
 ## Emulator
 
 Two scripts in `tools/emulator/` set up the SDK and an ARCore emulator, build the app, and run it.
@@ -240,3 +273,69 @@ the original 2022 GitHub release (ARCore SDK 1.31, private depth mode 4):
 - A 363-byte `null.png` appeared in `Documents/3D Live Scanner/` after the scan (not seen with the old
   release); not investigated.
 - USB to this phone drops often (Windows loses the device); `adb pull` may need retries.
+
+### Phone test, 2026-12-06: step 2 (camera-only depth and texture), S20 FE
+
+Same phone, debug builds, one fixed scene (a desk corner), scanned about a minute each, slowly, in
+the same light, saved with the default settings ("realtime", 2 cm). Scans and logcats are in
+`scans/<timestamp>/` (not committed).
+
+| | baseline: step 1 build 31472e1 | step 2 build 6fe398c |
+|---|---|---|
+| scan | `20261206_050115_baseline` | `20261206_054941_step2` |
+| scan length (first to last depth error) | 61 s | 73 s |
+| triangles | 23,636 | 39,246 |
+| components after 0.5 mm weld (largest share) | 3 (84.4 %) | 6 (88.4 %) |
+| open-edge share | 7.91 % | 7.89 % |
+| area / bbox (m) | 13.2 m² / 2.85 × 2.20 × 3.53 | 21.5 m² / 3.67 × 2.80 × 3.64 |
+| texture `lap_var` mean (sharpness) | 360 | 471 (+31 %) |
+| texture `grad_mean` | 2.34 | 2.89 (+24 %) |
+| texture frames | 360 × 640 GPU readback, JPEG 85 | 1008 × 2154 from the 1920 × 1080 CPU image, JPEG 95 |
+| frames used for texturing | all | 69 of 77 (8 blurred frames left out) |
+| `spherical_rectifier.cc:161` RET_CHECK | 312 (5.1/s) | 404 (5.5/s) |
+| new raw depth frames / fused frames | not logged | 5.8/s / 1.0/s (median) |
+| raw depth per fused frame (160 × 90) | not logged | 13,986 with depth, 6,988 at confidence ≥ 128, 12,166 points fused (3,505 hole-filled from smoothed depth, 136 outliers removed) |
+| frame rate | not logged | 26 fps median (colour conversion 47 ms per fused frame, -O0 debug) |
+
+Caveats: the step 2 scan covered 1.6× the area, so the same four 2048 px texture atlases hold
+fewer texels per m² (this works against the step 2 sharpness numbers). Timings are from debug
+(-O0) builds and depend on the phone's temperature: in a scan at thermal status 1 the same code
+took 3–4× longer (colour 160 ms, JPEG 570 ms per frame). Release-build timings were not measured.
+Side-by-side atlases: `scans/texture_compare_baseline_vs_step2.png`.
+
+**ARCore depth errors (`spherical_rectifier.cc:161 ... Only kUnrectifiedOriginal is supported for
+ComputeDisparity`).** Six 35-second sessions on the same desk with `debug.scanner.arcfg`
+(logs in `scans/20261206_arcfg/`):
+
+| config | RET_CHECK/s | new raw depth/s | confident pixels (median) |
+|---|---|---|---|
+| app defaults (AUTOMATIC, autofocus, no planes, 1920 × 1080 CPU image) | 8.0 | 8.7 | 8,204 |
+| minimal: AUTOMATIC, ARCore's default camera config (640 × 480 CPU), default focus, planes on, GPU texture frames | 7.8 | 8.7 | 7,635 |
+| RAW_DEPTH_ONLY | 5.5 | 5.3 | 4,516 |
+| depth off | 0 | 0 | 0 |
+| 640 × 480 CPU image | 5.6 | 5.0 | 6,825 |
+| fixed focus | 4.1 | 3.9 | 7,078 |
+
+The error appears once per new depth-from-motion frame in every depth mode, camera config, focus
+mode and plane setting, and never with depth off. It comes from ARCore's motion-stereo code on
+this phone (an unrectified pinhole camera model where ComputeDisparity expects the original
+model), not from anything the app configures. Depth still arrives: about 93 % of the 160 × 90
+raw pixels have depth and about half reach confidence 128. The log line can be ignored; its rate
+is a free counter of ARCore's depth updates. The private depth mode 4, the SDK version (step 1),
+the CPU image size, autofocus and plane finding are all ruled out.
+
+Other measurements:
+- The raw-depth timestamp changes only with motion: with the phone moving, 4–9 new depth frames
+  per second (ARCore documents about 10); held still, the same timestamp repeats. In one session
+  before tracking had settled it changed on every frame (30/s), so fusion is also capped at one
+  frame per 100 ms.
+- Intrinsics check (first colour frame): the CPU image's principal point maps to NDC
+  (0.0190, -0.0121), the same as the projection matrix, and one focal length to 1.5171 / 3.2459
+  NDC vs P11 1.5171 / P00 3.2478, so the display projection describes the CPU-image texture
+  frames. With autofocus fx moved between 1456 and 1460 px across sessions; the projection is
+  read every frame.
+- The back-projection with texture intrinsics and the physical camera pose lands 5–11 mm from the
+  old display-projection method at 1 m (the old method measured along the ray from the near plane).
+- Fixed focus produced fewer new depth frames than autofocus in these short runs (3.9 vs 8.7/s),
+  but motion was not controlled between runs, so this is not conclusive.
+- The scanning hint was shown for 12 of 73 s in the step 2 scan ("little depth" 10 s, "too fast" 2 s).
