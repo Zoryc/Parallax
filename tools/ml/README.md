@@ -15,6 +15,7 @@ one placed by hand (see "Installing a model by hand").
 | `bench_phone.py` | latency / memory / FP16-vs-CPU check / 2-minute thermal run over adb |
 | `eval.py` | accuracy against ARCore's confident raw depth from a scan dataset (`prep`, `score`) |
 | `eval_phone.py` | runs every model on the prepared frames on the phone |
+| `compare_meshes.py` | where the AI-on model differs from the AI-off model of the same dataset (areas, PNG views) |
 
 ## Candidates and licences
 
@@ -105,7 +106,13 @@ them here.
 | Prompt DA Small | 644 × 364 | 168.7 / 169.3 ms | 368.6 ms | 1074 ms | 371 MB | corr 0.9978 |
 
 Model load + GPU compile: 2–3 s (first time per process). Peak RSS includes the 98–100 MB model
-(FP32 weights, memory-mapped). THERMAL_PLACEHOLDER
+(FP32 weights, memory-mapped).
+
+Thermal run, DA V2 Small 518 × 294, GPU FP16, continuously for 120 s (1,160 inferences): median
+100.9 ms, p90 103.7 ms, median of the last 20 runs 130.4 ms; AP 46.5 → 48.0 °C, skin 41.5 → 43.0 °C,
+battery 36.1 → 38.0 °C. The phone was already at thermal status 3 (severe) from about 40 minutes of
+benchmarks before this run, so this is a worst case; in the app the model runs once per saved frame
+(about 0.1 s each), not continuously.
 
 All three pass the 150 ms gate at 518 × 294 and below with FP16 on the GPU (the post-processing
 budget of 0.5–2 s per frame would also allow 644 × 364 and FP32). FP16 changes the output by less
@@ -140,7 +147,9 @@ bilinear).
 | DA3 Small 644 × 364 + local | 0.74 % / 98.7 % | 1.75 % / 95.1 % | 2.67 % / 89.9 % |
 | Prompt DA Small (metric, prompt from the fit half) | 1.12 % / 99.5 % | 1.69 % / 97.0 % | 3.01 % / 83.5 % |
 
-Choice: **Depth Anything V2 Small, 518 × 294, FP16 on the GPU, with the local correction.** It
+Choice: **Depth Anything V2 Small, 518 × 294, FP16 on the GPU, with the local correction.** In the
+app (post-processing, AR session running) one inference takes about 240 ms; the app-level results
+are in docs/TESTING.md ("Step 5"). It
 is the most accurate in large gaps (the case AI depth is for), the fastest at that size, and the
 smallest. DA3 Small is less accurate here and slower; Prompt DA Small is best when ARCore depth is
 close by (small gaps) but no better than nearest-neighbour filling in large gaps, where its prompt

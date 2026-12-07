@@ -480,3 +480,83 @@ during the scan (fx 1459.4, fy 1450.6, cx 971.3, cy 533.0 every second).
 - Cold start with the camera permission revoked (`pm revoke ... CAMERA`): the system permission
   dialog appears over the file manager; after "allow" the model list loads. No crash.
 
+
+### Step 5: optional AI depth after the scan (branch `claude/step5-ai-depth-c38317`)
+
+"Enhance with AI depth" (Settings → Indoor/outdoor scanning → Scanning postprocess → AI depth, **off
+by default**) rebuilds a saved scan from its dataset with Depth Anything V2 Small filling the gaps of
+ARCore's depth, then textures it as usual. Live scanning is unchanged; with the switch off nothing of
+it runs (no ML library is loaded). Models, conversion, benchmarks and licences: `tools/ml/README.md`.
+
+How it works (`common/ml/ai_rebuild.cc`, called from `Main` before texturing through
+`ml/AiDepth.enhance`): for every dataset frame, the model runs on `<n>.jpg` (518 × 294, LiteRT GPU,
+FP16); its relative inverse depth is fitted (Huber IRLS, inverse depth) to the frame's confident
+ARCore points (`<n>.pcl`, weight ≥ 128/255) and those of 2 frames on each side; a poor fit (< 300
+samples, < 50 % within 5 %, or median error > 6 %) gives the frame no AI depth; a local correction
+(median ARCore/AI ratio per 135 px cell) follows; AI points are added on the 90 × 160 raw-depth grid
+only in cells without confident ARCore depth (dilated by one cell), within 20 cells of ARCore depth,
+0.3–4 m, inside the fitted depth range, not at depth edges, with Tango3DR weight 0.3 (ARCore 0.5–1);
+all frames are fused into a fresh Tango3DR context (like `Reconstruction::Undo`, which is untouched).
+The ARCore-only model stays the input; if the AI step fails or Back is pressed during it, the
+ARCore-only model is textured. Logcat: `adb logcat -s 3DScanAI` (per frame: inference ms, fit
+scale/shift, samples/inliers, median error, AI points and why cells were skipped).
+
+Model file: downloaded from the GitHub release (`ModelInfo.RELEASE_URL`, **a placeholder** until the
+repository is published; SHA-256 checked) into `getFilesDir()/ml/`, or placed by hand:
+
+```powershell
+& $adb -s <serial> push da2s_518x294_fp32.tflite /sdcard/Android/data/com.lvonasek.arcore3dscanner/files/ml/
+```
+
+To compare AI off and on, process the same dataset twice: start a scan with "Capture a dataset", then
+tap the `.dataset` in the file list → "Export as 3D model", once with the switch off and once on.
+`tools/ml/compare_meshes.py off.obj on.obj --png out.png` shows where the models differ.
+
+**Phone test, 2026-12-06, S20 FE, release builds** (`318078d` for the exports and the scan, `d4f7e99`
+= `318078d` + the network-permission fix for the download UI; evidence in `scans/20261206_step5/`):
+
+| | desk off | desk on | wall/thin off | wall/thin on |
+|---|---|---|---|---|
+| dataset | `20261206_175835` (67 frames) | same | `20261206_184630` (135 frames) | same |
+| triangles | 10,644 | 12,642 (+19 %) | 35,783 | 41,419 (+16 %) |
+| components (largest share) | 1 (100 %) | 4 (93.2 %) | 3 (94.4 %) | 3 (90.7 %) |
+| open-edge share | 5.13 % | 6.61 % | 4.96 % | 5.37 % |
+| non-manifold edges | 0 | 3 | 0 | 1 |
+| area | 6.08 m² | 7.16 m² | 20.91 m² | 24.10 m² |
+| area of "on" > 5 cm from "off" (new) / 1–5 cm / < 1 cm | | 1.21 / 1.09 / 4.86 m² | | 3.36 / 5.02 / 15.72 m² |
+| area of "off" missing in "on" (> 5 cm) | | 0.27 m² | | 0.73 m² |
+| texture `lap_var` / `grad_mean` | 270 / 2.25 | 222 / 1.79 (4th atlas nearly empty: 17); first three 290 / 2.29 | 459 / 2.89 | 486 / 2.92 |
+| AI frames fitted / rejected | | 56 / 11 | | 124 / 11 |
+| AI points / ARCore points | | 153,014 / 866,981 (18 %) | | 455,995 / 1,560,528 (29 %) |
+| inference per frame (in the app) | | 250 ms mean (223–328) | | 242 ms mean |
+| processing (AR session start → texturing done) | 25.4 s | 44.7 s (AI 24.5 s, texture 16.2 s) | 44.9 s | 79.9 s (AI 44.4 s, texture 28.2 s) |
+| PSS during the AI step / texturing peak | | 371–386 MB / 1,037 MB | | 359–364 MB / 1,096 MB (off: 1,121 MB) |
+| AP temperature during the AI step | | 36.1 → 39.7 °C | | 36.4 → 40.8 °C |
+
+- The AI-on models cover more: holes in the wall/desk surfaces and their borders are filled
+  (`compare_desk.png`, `compare_wall.png`), with a few more small pieces and slightly more open edges.
+  The 1–5 cm band is probably the re-fused surface moving within one 2 cm voxel where AI points
+  border ARCore points (not verified); whether any of it is a second, offset layer needs a look at the models
+  (`desk_off/`, `desk_on/`, `wall_off/`, `wall_on/`).
+- Texture sharpness is unchanged (same frames; the extra desk atlas holds the new geometry).
+- Inference takes about 240 ms per frame in the app against 100 ms in the stand-alone benchmark;
+  the post-processing screen keeps the AR session and camera preview running, which probably shares
+  the GPU (not measured separately).
+- **AI off costs nothing:** with the switch off, no `3DScanAI` line and no LiteRT load in the
+  log for a live scan (`20261206_184409`, 160 fused frames in 60 s: 28.8 fps, 7.4 new depth frames/s,
+  2.6 fused frames/s, frame job median 294 ms, PSS 390–420 MB, threads 81–93; step 2+3 merged build:
+  2.9 fused/s, 306 ms) or for the AI-off exports. "Initialized TensorFlow Lite runtime" in the app
+  process comes from ARCore's own session creation (`session_create_implementation_shared.cc`) and is
+  in every log back to the original 2022 release.
+- Download UI (model hidden): switching AI depth on offers the 98 MB download; with the placeholder
+  URL it fails, shows how to install the model by hand and the switch stays off; "AI depth model"
+  shows "Not downloaded".
+- No crash or ANR in any of these runs.
+
+Found while testing (storage, step 4's area): `Documents/3D Live Scanner/dataset/` contained
+`upload.scan.zip` from the original install (2026-12-04). Under scoped storage the app cannot rename
+or delete a folder holding another install's file (MediaProvider: "Calling package doesn't have
+write permission to rename one or more files"), so "Capture a dataset" did not save the `.dataset`
+and the working folder was never cleared; it worked after the zip was moved out
+(`Documents/3D Live Scanner/upload_20261204.scan.zip`). Step 4's move of the dataset to
+app-specific storage avoids it.
