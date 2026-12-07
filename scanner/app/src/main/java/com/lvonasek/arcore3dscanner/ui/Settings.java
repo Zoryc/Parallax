@@ -12,6 +12,7 @@ import android.view.Window;
 import android.view.WindowManager;
 
 import com.lvonasek.arcore3dscanner.R;
+import com.lvonasek.arcore3dscanner.ml.AiDepthSettings;
 
 public class Settings extends PreferenceActivity {
   @Override
@@ -46,6 +47,9 @@ public class Settings extends PreferenceActivity {
     findPreference("src_parameters").setOnPreferenceClickListener(fixBackground);
     findPreference("src_postprocess").setOnPreferenceClickListener(fixBackground);
     findPreference("src_visualisations").setOnPreferenceClickListener(fixBackground);
+
+    //optional AI depth (step 5)
+    AiDepthSettings.bind(this);
   }
 
   private void keepUpdated(ListPreference pref) {

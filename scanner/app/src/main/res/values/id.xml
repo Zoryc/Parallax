@@ -20,4 +20,6 @@
     <string name="pref_slow" translatable="false">pref_slow</string>
     <string name="pref_subset" translatable="false">pref_subset</string>
     <string name="pref_textures" translatable="false">pref_textures</string>
+    <string name="pref_ai_depth" translatable="false">pref_ai_depth</string>
+    <string name="pref_ai_model" translatable="false">pref_ai_model</string>
 </resources>

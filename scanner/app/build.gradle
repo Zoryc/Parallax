@@ -1,6 +1,6 @@
 apply plugin: 'com.android.application'
 
-configurations { natives }
+configurations { natives; litert }
 def arcore_libpath = "../../arcore"
 
 // Version: CI passes -PversionCode=<int> -PversionName=<tag> for tagged releases.
@@ -97,6 +97,8 @@ android {
         main.java.srcDirs += '../../common/ar/'
         main.java.srcDirs += '../../common/record/'
         main.java.srcDirs += '../../common/utils/'
+        // optional AI depth (step 5): the two LiteRT libraries, see extractLiteRt below
+        main.jniLibs.srcDirs += layout.buildDirectory.dir('litert/jniLibs').get().asFile
     }
 }
 
@@ -112,6 +114,22 @@ dependencies {
 
     implementation 'org.jcodec:jcodec:0.2.3'
     implementation 'org.jcodec:jcodec-android:0.2.3'
+
+    // Optional AI depth (step 5): only the native LiteRT runtime and its GPU accelerator, without
+    // the AARs' Java/Kotlin API and its dependencies (Guava, coroutines, Play's ai-delivery).
+    litert 'com.google.ai.edge.litert:litert:2.4.1@aar'
+    litert 'com.google.ai.edge.litert:litert-gpu:2.4.1@aar'
+}
+
+// Copies libLiteRt.so and libLiteRtClGlAccelerator.so (arm64-v8a) out of the LiteRT AARs into
+// build/litert/jniLibs/, which is packaged as jniLibs. lib3dscanner does not link against them:
+// common/ml/litert_runtime.cc opens them with dlopen only when "Enhance with AI depth" runs.
+def extractLiteRt = tasks.register('extractLiteRt', Copy) {
+    from { configurations.litert.collect { zipTree(it) } }
+    include 'jni/arm64-v8a/libLiteRt.so', 'jni/arm64-v8a/libLiteRtClGlAccelerator.so'
+    eachFile { it.path = 'arm64-v8a/' + it.name }
+    includeEmptyDirs = false
+    into layout.buildDirectory.dir('litert/jniLibs')
 }
 
 // Copies libarcore_sdk_c.so / libarcore_sdk_jni.so out of the ARCore AAR into
@@ -172,4 +190,4 @@ def fixTango3drSymtab = tasks.register('fixTango3drSymtab') {
 }
 
 // Run both before anything else in the build (in particular before ndk-build).
-tasks.named('preBuild') { dependsOn extractNativeLibraries, fixTango3drSymtab }
+tasks.named('preBuild') { dependsOn extractNativeLibraries, fixTango3drSymtab, extractLiteRt }

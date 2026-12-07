@@ -34,6 +34,7 @@ import androidx.core.content.FileProvider;
 
 
 import com.lvonasek.arcore3dscanner.R;
+import com.lvonasek.arcore3dscanner.ml.AiDepth;
 import com.lvonasek.arcore3dscanner.sketchfab.OAuth;
 import com.lvonasek.arcore3dscanner.ui.AbstractActivity;
 import com.lvonasek.arcore3dscanner.ui.CommonDialogs;
@@ -263,11 +264,17 @@ public class Main extends AbstractActivity implements View.OnClickListener,
                       System.exit(0);
                     }
                   }
-                  if (JNI.texturize(i.getAbsolutePath().getBytes(), o.getAbsolutePath().getBytes(), poiss, analy)) {
+                  // optional AI depth (off by default): rebuild with AI-filled gaps; on failure,
+                  // when it is off or skipped (Back/Cancel) ai is null and i is textured
+                  File ai = isFaceModeOn(Main.this) ? null : AiDepth.enhance(Main.this, i);
+                  File toTexture = ai != null ? ai : i;
+                  boolean textured = JNI.texturize(toTexture.getAbsolutePath().getBytes(), o.getAbsolutePath().getBytes(), poiss, analy);
+                  AiDepth.removeIntermediate(ai); // untextured model_ai.obj/.mtl in the dataset folder
+                  if (textured) {
                     Service.finish(o.getAbsolutePath());
                   } else if (mToPostprocess == null) {
-                    //texturing failed (reported): save the untextured model and keep the
-                    //scan as a dataset that can be processed again
+                    //texturing failed (reported): save the untextured ARCore-only model and keep
+                    //the scan as a dataset that can be processed again (with AI depth too)
                     Log.e(TAG, "Texturing failed, saving the untextured model and the dataset");
                     Service.finishKeepingDataset(i.getAbsolutePath());
                   } else {

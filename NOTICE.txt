@@ -241,3 +241,31 @@ counters) are adapted from https://github.com/RoellinRacing/3DLiveScanner
 commit efea2742edcb3908ce8219fdb402a041e786644e ("fix: fuse clean ARCore
 depth frames", 2026-08-29), licensed under the Apache License 2.0 like this
 repository.
+
+============================================================================
+Optional AI depth (step 5): LiteRT and Depth Anything V2 Small
+============================================================================
+LiteRT (https://github.com/google-ai-edge/LiteRT), Copyright Google LLC,
+Apache License 2.0. The APK contains libLiteRt.so and
+libLiteRtClGlAccelerator.so from the Maven artifacts
+com.google.ai.edge.litert:litert:2.4.1 and litert-gpu:2.4.1;
+third_party/litert/include holds the unmodified C API headers of tag v2.4.1.
+The AARs' THIRD_PARTY_NOTICE.txt lists the components built into those
+libraries.
+
+The AI-depth model is not part of the APK or of this repository: the app
+downloads it on request from the project's GitHub release. It is
+Depth Anything V2 Small (https://github.com/DepthAnything/Depth-Anything-V2,
+weights https://huggingface.co/depth-anything/Depth-Anything-V2-Small),
+Copyright Lihe Yang, Bingyi Kang, Zilong Huang, Zhen Zhao, Xiaogang Xu,
+Jiashi Feng, Hengshuang Zhao; Apache License 2.0 (only the Small model; the
+Base/Large/Giant checkpoints are CC BY-NC 4.0 and are not used). It was
+converted to LiteRT with tools/ml/convert.py (see tools/ml/README.md); the
+GPU-compatible rewrites follow litert-community/Depth-Anything-3-Small's
+convert_da3.py (Apache License 2.0).
+
+Candidates benchmarked in tools/ml but not shipped: Depth Anything 3 Small
+(https://github.com/ByteDance-Seed/Depth-Anything-3, weights
+depth-anything/DA3-SMALL, Apache License 2.0) and Prompt Depth Anything
+Small (https://github.com/DepthAnything/PromptDA, weights
+depth-anything/prompt-depth-anything-vits, Apache License 2.0).

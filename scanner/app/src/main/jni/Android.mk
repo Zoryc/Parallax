@@ -14,6 +14,7 @@ LOCAL_C_INCLUDES := \
                     $(PROJECT_ROOT)/third_party/libjpeg-turbo/include/ \
                     $(PROJECT_ROOT)/third_party/libpng/ \
                     $(PROJECT_ROOT)/third_party/opencv/include/ \
+                    $(PROJECT_ROOT)/third_party/litert/include/ \
                     $(PROJECT_ROOT)/common/
 
 LOCAL_SRC_FILES := ../../../../../common/arcore/arcore.cc \
@@ -37,6 +38,11 @@ LOCAL_SRC_FILES := ../../../../../common/arcore/arcore.cc \
                    ../../../../../common/gl/glsl.cc \
                    ../../../../../common/gl/renderer.cc \
                    ../../../../../common/gl/scene.cc \
+                   ../../../../../common/ml/ai_jni.cc \
+                   ../../../../../common/ml/ai_rebuild.cc \
+                   ../../../../../common/ml/depth_align.cc \
+                   ../../../../../common/ml/depth_model.cc \
+                   ../../../../../common/ml/litert_runtime.cc \
                    ../../../../../common/postproc/optimizer.cc \
                    ../../../../../common/postproc/poisson.cc \
                    ../../../../../common/postproc/texturize.cc \
@@ -49,7 +55,7 @@ LOCAL_SRC_FILES := ../../../../../common/arcore/arcore.cc \
                    app.cc \
                    renderer.cc
 
-LOCAL_LDLIBS    := -llog -lEGL -lGLESv2 -L$(SYSROOT)/usr/lib -lz -landroid -lmediandk
+LOCAL_LDLIBS    := -llog -ldl -lEGL -lGLESv2 -L$(SYSROOT)/usr/lib -lz -landroid -lmediandk
 LOCAL_DISABLE_FATAL_LINKER_WARNINGS := true
 
 

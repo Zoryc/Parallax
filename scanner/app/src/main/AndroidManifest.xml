@@ -6,6 +6,8 @@
     <uses-permission android:name="android.permission.CAMERA" />
     <uses-feature android:name="android.hardware.camera" android:required="false" />
     <uses-permission android:name="android.permission.INTERNET" />
+    <!-- optional AI depth: is there a network before offering the model download (ml/ModelDownloader) -->
+    <uses-permission android:name="android.permission.ACCESS_NETWORK_STATE" />
     <!-- Shared storage (Documents/3D Live Scanner) needs these only up to Android 10;
          from Android 11 the app reads and writes its own files there without them. -->
     <uses-permission android:name="android.permission.READ_EXTERNAL_STORAGE" android:maxSdkVersion="29" />
@@ -31,6 +33,13 @@
         android:requestLegacyExternalStorage="true"
         android:usesCleartextTraffic="true"
         tools:ignore="GoogleAppIndexingWarning">
+
+        <!-- Optional AI depth (step 5): apps targeting Android 12+ may load the vendor's OpenCL
+             library only when they declare it; without it LiteRT's GPU accelerator falls back to
+             OpenGL ES, about 2.3x slower on the S20 FE. Not required: phones without it still work. -->
+        <uses-native-library android:name="libOpenCL.so" android:required="false" />
+        <uses-native-library android:name="libOpenCL-car.so" android:required="false" />
+        <uses-native-library android:name="libOpenCL-pixel.so" android:required="false" />
 
         <activity android:name="com.lvonasek.arcore3dscanner.ui.Initializator" android:label="@string/app_name" android:launchMode="singleTop"
             android:exported="true">
