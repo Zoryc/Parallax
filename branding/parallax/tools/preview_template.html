@@ -1,0 +1,158 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Parallax icon concepts</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=Space+Grotesk:wght@500;600&family=Inter:wght@400;500;600&display=swap" rel="stylesheet">
+<style>
+/* VOICE: a printer's proof sheet for app icons: neutral, exact, nothing competing with the marks.
+   IDEA: contact sheet: every concept proofed at every size, mask and wallpaper on one long sheet.
+   PICTURE: the icons themselves; the line-up at the top is the first-screen picture.
+   COLOUR and TYPE: warm paper ground, ink text, wallpapers are the only colour; Space Grotesk + Inter.
+   LAYOUT: line-up band, then one section per concept: hero 192s, size matrix, home row, raw layers. */
+:root{color-scheme:light dark;--bg:light-dark(#f4f2ee,#141416);--card:light-dark(#ffffff,#1d1d21);--ink:light-dark(#17171a,#ecebe8);--mute:light-dark(#5d5d66,#a3a3ad);--line:light-dark(#e2dfd8,#2c2c33)}
+:root[data-theme=light]{color-scheme:light}:root[data-theme=dark]{color-scheme:dark}
+*{box-sizing:border-box;min-width:0}
+body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.55 Inter,system-ui,sans-serif;overflow-x:clip}
+h1,h2,h3{font-family:"Space Grotesk",Inter,system-ui,sans-serif;font-weight:600;line-height:1.05;margin:0;text-wrap:balance}
+h1{font-size:clamp(32px,5vw,48px)}h2{font-size:32px}h3{font-size:16px;font-weight:500;color:var(--mute)}
+.band{padding:clamp(24px,4vw,56px) max(5vw,16px)}
+.wrap{max-width:1240px;margin:0 auto}
+.lead{max-width:68ch;color:var(--mute);margin:12px 0 0}
+.bar{display:flex;flex-wrap:wrap;gap:8px 16px;align-items:center;margin-top:20px}
+.bar label{display:inline-flex;gap:8px;align-items:center;min-height:44px;cursor:pointer}
+.bar input{width:20px;height:20px;accent-color:#ff5a3c}
+.nav{display:flex;flex-wrap:wrap;gap:6px}
+.nav a{color:var(--ink);text-decoration:none;border:1px solid var(--line);border-radius:999px;padding:8px 14px;font-size:14px;background:var(--card)}
+.nav a:focus-visible,.bar input:focus-visible{outline:2px solid #ff5a3c;outline-offset:2px}
+.wall{border-radius:18px;padding:18px;display:flex;flex-wrap:wrap;gap:18px;align-items:flex-end}
+.wl{background:linear-gradient(135deg,#f6e7d6,#d9e4ee 55%,#c8d8c9)}
+.wd{background:linear-gradient(135deg,#1c2433,#0b0e14 60%,#202a24)}
+.wp{background:radial-gradient(120% 90% at 20% 10%,#f0b37e 0,#c45f4c 35%,#3a2f52 70%,#12121c)}
+.lineup{display:grid;gap:14px;margin-top:28px}
+.lu{display:grid;grid-template-columns:repeat(10,minmax(0,1fr));gap:10px;justify-items:center}
+.lu figure{margin:0;display:grid;justify-items:center;gap:6px}
+.lu figcaption{font-size:13px;color:inherit;text-align:center}
+.wl .lu figcaption{color:#22222a}.wd .lu figcaption{color:#e6e6ea}
+.ic{position:relative;flex:none;overflow:hidden;-webkit-mask-size:100% 100%;mask-size:100% 100%}
+.ic img,.ic .m{position:absolute;left:-25%;top:-25%;width:150%;height:150%;display:block}
+.ic .m{-webkit-mask-size:100% 100%;mask-size:100% 100%}
+.safe{position:absolute;inset:4.17%;border:1.5px dashed #ff2e7e;border-radius:50%;display:none;pointer-events:none}
+body.showsafe .safe{display:block}
+section.c{border-top:1px solid var(--line)}
+.head{display:grid;grid-template-columns:minmax(0,1fr) auto;gap:12px 32px;align-items:end}
+.num{font-family:"Space Grotesk",sans-serif;color:var(--mute);font-size:16px;display:block;margin-bottom:6px}
+.sw{display:flex;flex-wrap:wrap;gap:8px}
+.sw span{display:inline-flex;align-items:center;gap:8px;font-size:13px;border:1px solid var(--line);border-radius:999px;padding:4px 10px 4px 4px;background:var(--card)}
+.sw i{width:22px;height:22px;border-radius:50%;box-shadow:inset 0 0 0 1px rgba(0,0,0,.15)}
+.sw code{font-size:13px}
+.hero{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:12px;margin-top:22px}
+.hero>div{border-radius:16px;padding:16px;display:grid;justify-items:center;gap:10px;overflow:hidden}
+.hero small{font-size:13px}.wl small{color:#3a3a44}.wd small{color:#c9c9d2}
+.grid2{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:12px;margin-top:12px}
+.mx{border-radius:16px;padding:14px 16px;display:grid;grid-template-columns:auto repeat(3,auto);gap:10px 18px;align-items:center;justify-content:start}
+.mx b{font-weight:500;font-size:13px}.wl.mx b{color:#30303a}.wd.mx b{color:#d6d6de}
+.notif{display:flex;gap:10px;align-items:center;border-radius:10px;padding:6px 12px;font-size:13px}
+.home{margin-top:12px;border-radius:16px;padding:22px 18px 16px;display:grid;grid-template-columns:repeat(5,minmax(0,1fr));gap:8px;justify-items:center}
+.home figure{margin:0;display:grid;justify-items:center;gap:6px}
+.home figcaption{color:#fff;font-size:13px;text-shadow:0 1px 3px rgba(0,0,0,.6)}
+.ph{width:56px;height:56px;border-radius:50%;display:grid;place-items:center}
+.layers{display:flex;flex-wrap:wrap;gap:16px;margin-top:12px;align-items:flex-start}
+.layers figure{margin:0;display:grid;gap:6px;font-size:13px;color:var(--mute)}
+.layer{position:relative;width:132px;height:132px;border:1px solid var(--line);border-radius:6px;overflow:hidden;background:repeating-conic-gradient(light-dark(#e7e4de,#26262b) 0 25%,transparent 0 50%) 0 0/12px 12px}
+.layer img{width:100%;height:100%;display:block}
+.layer .box{position:absolute;inset:16.67%;border:1px solid rgba(255,46,126,.8)}
+.layer .cir{position:absolute;inset:19.44%;border:1px dashed rgba(255,46,126,.95);border-radius:50%}
+.note{font-size:13px;color:var(--mute);margin-top:10px}
+@media(max-width:900px){.hero{grid-template-columns:repeat(2,minmax(0,1fr))}.lu{grid-template-columns:repeat(5,minmax(0,1fr))}}
+@media(max-width:600px){.grid2{grid-template-columns:minmax(0,1fr)}.head{grid-template-columns:minmax(0,1fr)}.mx{gap:8px 10px}}
+</style>
+</head>
+<body>
+<header class="band"><div class="wrap">
+  <h1>Parallax: ten icon concepts, proofed</h1>
+  <p class="lead">Each concept is an Android adaptive icon (108 dp foreground + background, plus a monochrome layer for themed icons). Below: every concept at 192, 96, 48 and 24 px under circle, squircle and rounded-square masks, on light and dark wallpapers, themed, as a 24 dp notification glyph, and in a home-screen row.</p>
+  <div class="bar">
+    <label><input type="checkbox" id="safe"> Show the 66 dp safe circle</label>
+    <nav class="nav" id="nav"></nav>
+  </div>
+  <div class="lineup" id="lineup"></div>
+</div></header>
+<main id="main"></main>
+<footer class="band"><div class="wrap note">Generated by <code>branding/parallax/tools/generate.py</code> from the SVGs in <code>branding/parallax/concept-*</code>. Wallpapers and the placeholder apps are neutral stand-ins.</div></footer>
+<script>
+{
+const DATA = /*__DATA__*/[];
+const uri = s => 'data:image/svg+xml;charset=utf-8,' + encodeURIComponent(s).replace(/'/g, '%27');
+const sq = (() => { let d = ''; for (let i = 0; i <= 64; i++) { const t = i / 64 * 2 * Math.PI, c = Math.cos(t), s = Math.sin(t);
+  const x = 50 + 50 * Math.sign(c) * Math.abs(c) ** (2 / 5), y = 50 + 50 * Math.sign(s) * Math.abs(s) ** (2 / 5);
+  d += (i ? 'L' : 'M') + x.toFixed(2) + ',' + y.toFixed(2); } return d + 'Z'; })();
+const MASKS = {
+  circle: uri('<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 100 100"><circle cx="50" cy="50" r="50"/></svg>'),
+  squircle: uri(`<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 100 100"><path d="${sq}"/></svg>`),
+  rounded: uri('<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 100 100"><rect width="100" height="100" rx="22"/></svg>')
+};
+const THEMED = { light: ['#dce4f5', '#1f3760'], dark: ['#2b3242', '#c9d6f2'] };
+const U = DATA.map(c => ({ fg: uri(c.fg), bg: uri(c.bg), mono: uri(c.mono) }));
+const mk = m => `-webkit-mask-image:url('${MASKS[m]}');mask-image:url('${MASKS[m]}')`;
+function icon(i, size, mask, themed) {
+  const st = `width:${size}px;height:${size}px;${mk(mask)}`;
+  if (themed) { const [b, f] = THEMED[themed];
+    return `<div class="ic" style="${st};background:${b}"><div class="m" style="background:${f};-webkit-mask-image:url('${U[i].mono}');mask-image:url('${U[i].mono}')"></div><div class="safe"></div></div>`; }
+  return `<div class="ic" style="${st}"><img alt="" src="${U[i].bg}"><img alt="" src="${U[i].fg}"><div class="safe"></div></div>`;
+}
+function notif(i, size, color) {
+  // notification glyphs are unmasked: the 66 dp safe square fills the 24 dp slot
+  const full = size * 108 / 66, off = -size * 21 / 66;
+  return `<div style="width:${size}px;height:${size}px;position:relative;overflow:hidden"><div style="position:absolute;left:${off}px;top:${off}px;width:${full}px;height:${full}px;background:${color};-webkit-mask-image:url('${U[i].mono}');mask-image:url('${U[i].mono}');-webkit-mask-size:100% 100%;mask-size:100% 100%"></div></div>`;
+}
+const pad = n => String(n).padStart(2, '0');
+document.getElementById('nav').innerHTML = DATA.map(c => `<a href="#c${pad(c.num)}">${pad(c.num)} ${c.name}</a>`).join('');
+const lu = (cls, size, mask, themed) => `<div class="wall ${cls}"><div class="lu" style="width:100%">${DATA.map((c, i) =>
+  `<figure>${icon(i, size, mask, themed)}<figcaption>${pad(c.num)} ${c.name}</figcaption></figure>`).join('')}</div></div>`;
+document.getElementById('lineup').innerHTML =
+  lu('wd', 72, 'squircle') + lu('wl', 48, 'circle') + lu('wd', 48, 'squircle', 'dark') +
+  `<div class="wall wl"><div class="lu" style="width:100%">${DATA.map((c, i) => `<figure>${icon(i, 24, 'rounded')}<figcaption>${pad(c.num)}</figcaption></figure>`).join('')}</div></div>` +
+  `<div class="wall" style="background:#101114;color:#eee"><div class="lu" style="width:100%">${DATA.map((c, i) => `<figure>${notif(i, 24, '#fff')}<figcaption style="color:#ccc">${pad(c.num)}</figcaption></figure>`).join('')}</div></div>`;
+const PH = [['Camera', '#5f6b7a'], ['Gallery', '#8a7f72'], null, ['Files', '#6f7f6a'], ['Maps', '#7a6f86']];
+function home(i, themed) {
+  return `<div class="home ${themed ? 'wd' : 'wp'}">${PH.map(p => p ? `<figure>${themed
+    ? `<div class="ph" style="background:${THEMED.dark[0]}"><div style="width:22px;height:22px;border-radius:6px;background:${THEMED.dark[1]}"></div></div>`
+    : `<div class="ph" style="background:${p[1]}"><div style="width:22px;height:22px;border-radius:6px;background:rgba(255,255,255,.75)"></div></div>`}<figcaption>${p[0]}</figcaption></figure>`
+    : `<figure>${icon(i, 56, 'circle', themed)}<figcaption>Parallax</figcaption></figure>`).join('')}</div>`;
+}
+function layer(src, label) {
+  return `<figure><div class="layer"><img alt="" src="${src}"><div class="box"></div><div class="cir"></div></div>${label}</figure>`;
+}
+document.getElementById('main').innerHTML = DATA.map((c, i) => {
+  const rows = [['wl', 'Light wallpaper'], ['wd', 'Dark wallpaper']].map(([w, t]) =>
+    `<div class="wall mx ${w}"><b>${t}</b><b>96 px</b><b>48 px</b><b>24 px</b>${['circle', 'squircle', 'rounded'].map(m =>
+      `<b>${m === 'rounded' ? 'rounded sq.' : m}</b>${[96, 48, 24].map(s => icon(i, s, m)).join('')}`).join('')}</div>`).join('');
+  const themedRows = [['wl', 'light'], ['wd', 'dark']].map(([w, t]) =>
+    `<div class="wall mx ${w}"><b>Themed, ${t}</b><b>96 px</b><b>48 px</b><b>24 px</b><b>squircle</b>${[96, 48, 24].map(s => icon(i, s, 'squircle', t)).join('')}
+     <b>notification</b><div class="notif" style="grid-column:span 3;background:${t === 'dark' ? '#101114' : '#f1f1f3'};color:${t === 'dark' ? '#ddd' : '#333'}">${notif(i, 24, t === 'dark' ? '#fff' : '#1f1f24')}${notif(i, 18, t === 'dark' ? '#fff' : '#1f1f24')} <span>Parallax · scan saved</span></div></div>`).join('');
+  return `<section class="c band" id="c${pad(c.num)}"><div class="wrap">
+    <div class="head"><div><span class="num">Concept ${pad(c.num)} · ${c.folder}</span><h2>${c.name}</h2><p class="lead">${c.rationale}</p></div>
+    <div class="sw">${c.palette.map(([h, n]) => `<span><i style="background:${h}"></i><code>${h}</code> ${n}</span>`).join('')}</div></div>
+    <div class="hero">
+      <div class="wl">${icon(i, 192, 'circle')}<small>192 px · circle</small></div>
+      <div class="wd">${icon(i, 192, 'squircle')}<small>192 px · squircle</small></div>
+      <div class="wl">${icon(i, 192, 'rounded')}<small>192 px · rounded square</small></div>
+      <div class="wd">${icon(i, 192, 'squircle', 'dark')}<small>192 px · themed (dark)</small></div>
+    </div>
+    <div class="grid2">${rows}</div>
+    <div class="grid2">${themedRows}</div>
+    <div class="grid2">${home(i)}${home(i, 'dark')}</div>
+    <div class="layers">${layer(U[i].fg, 'foreground.svg')}${layer(U[i].bg, 'background.svg')}${layer(U[i].mono, 'monochrome.svg')}
+      <p class="note" style="max-width:40ch">Raw 108 dp layers. Solid box: the 72 dp area a launcher shows. Dashed circle: the 66 dp safe zone every mask keeps.</p></div>
+  </div></section>`;
+}).join('');
+const cb = document.getElementById('safe');
+cb.addEventListener('change', () => document.body.classList.toggle('showsafe', cb.checked));
+if (location.hash === '#safe') { cb.checked = true; document.body.classList.add('showsafe'); }
+}
+</script>
+</body>
+</html>
