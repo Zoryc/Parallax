@@ -123,8 +123,8 @@ public final class AiDepth {
       // a half-written model never takes the place of model_ai.obj
       if (!JNI.save(temp.getAbsolutePath().getBytes()) || !temp.renameTo(output)) {
         Log.e(TAG, "AI depth: saving " + output + " failed");
-        temp.delete();
-        output.delete();
+        removeIntermediate(temp);
+        removeIntermediate(output);
         return null;
       }
       return output;
@@ -136,14 +136,20 @@ public final class AiDepth {
     }
   }
 
-  /** Deletes the model_ai.obj that enhance() returned and the .mtl texturing wrote next to it. */
+  /**
+   * Deletes the model_ai.obj that enhance() returned, the .mtl texturing wrote next to it and the
+   * model_ai.tmp.mtl that JNI.save wrote with the temporary file (the .obj was renamed, not it).
+   */
   public static void removeIntermediate(File ai) {
     if (ai == null)
       return;
     String path = ai.getPath();
-    File mtl = new File(path.substring(0, path.length() - 4) + ".mtl");
-    if (!ai.delete() || (mtl.exists() && !mtl.delete()))
-      Log.w(TAG, "could not delete " + ai + " / " + mtl);
+    String base = path.substring(0, path.length() - 4);           // without ".obj"
+    String tmpBase = base.endsWith(".tmp") ? base : base + ".tmp";
+    for (File f : new File[] {ai, new File(base + ".mtl"), new File(tmpBase + ".obj"), new File(tmpBase + ".mtl")}) {
+      if (f.exists() && !f.delete())
+        Log.w(TAG, "could not delete " + f);
+    }
   }
 
   /**
