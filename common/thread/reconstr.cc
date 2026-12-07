@@ -570,6 +570,11 @@ namespace oc {
                     Errors::Report("Undo: frame without pose", i);
                     continue;
                 }
+                //nor without its point cloud (the process was killed before its .pcl was written)
+                if (!dataset->HasPointCloud(i)) {
+                    Errors::Report("Undo: frame without point cloud", i);
+                    continue;
+                }
                 //per-frame intrinsics, as the live fusion (GetCalibration) and ApplyFrames use
                 texturize.SetCalibration(scan.Context(), dataset, i, scale);
                 Tango3DR_Pose image_pose = texturize.Extract3DRPose(dataset->ReadPose(i)[COLOR_CAMERA]);

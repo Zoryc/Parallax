@@ -268,8 +268,8 @@ namespace oc {
                 if (it != window.end())
                     return it->second;
                 std::vector<glm::vec3>& out = window[j];
-                if (!has_pose[j])
-                    return out;   // no pose: its points cannot be placed in the world
+                if (!has_pose[j] || !dataset->HasPointCloud(j))
+                    return out;   // no pose: its points cannot be placed in the world; no .pcl: none
                 Tango3DR_PointCloud pcl = dataset->ReadPointCloud(j);
                 for (uint32_t k = 0; k < pcl.num_points; k++) {
                     const float* p = pcl.points[k];
@@ -321,6 +321,13 @@ namespace oc {
                 // origin, and each frame is fused with its own intrinsics
                 if (!has_pose[i]) {
                     Errors::Report("AI depth: frame without pose", i);
+                    stats.failed++;
+                    continue;
+                }
+                // nor without its point cloud (the process was killed before its .pcl was written):
+                // nothing to align the AI depth to, and Undo leaves it out too
+                if (!dataset->HasPointCloud(i)) {
+                    Errors::Report("AI depth: frame without point cloud", i);
                     stats.failed++;
                     continue;
                 }
@@ -457,7 +464,7 @@ namespace oc {
                     float* p = cloud.points[pcl.num_points + n];
                     p[0] = ai_points[n].x; p[1] = ai_points[n].y; p[2] = ai_points[n].z; p[3] = ai_points[n].w;
                 }
-                cloud.timestamp = pcl.timestamp;
+                cloud.timestamp = 0;   // as the .pcl files (Dataset::ReadPointCloud): no timestamp
                 stats.arcore_points += pcl.num_points;
                 stats.ai_points += (long long)ai_points.size();
                 Tango3DR_Pose t3pose = r->texturize.Extract3DRPose(pose);

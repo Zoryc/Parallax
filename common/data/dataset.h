@@ -70,7 +70,11 @@ namespace oc {
         /** <index>.tms: timestamp sharpness cx cy fx fy (step 2+), only the timestamp in
          *  older datasets. Returns how many values were read (0 if there is no file). */
         int ReadFrameInfo(int index, double* values);
+        /** The frame's point cloud. An empty cloud (and Errors::Report) if its .pcl is missing,
+         *  e.g. the process was killed after the frame's state and pose were written but before
+         *  its .pcl: callers that fuse with it check HasPointCloud first. The timestamp is 0. */
         Tango3DR_PointCloud ReadPointCloud(int index);
+        bool HasPointCloud(int index);
         /** The frame's poses; identity matrices (and an error in the log) if its .mat is
          *  missing: callers that fuse or texture with it check HasPose first. */
         std::vector<glm::mat4> ReadPose(int index);

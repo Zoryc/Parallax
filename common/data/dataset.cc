@@ -249,23 +249,43 @@ namespace oc {
         WriteFileReported(dataset + "/rotation.txt", buffer, (size_t)std::max(0, size));
     }
 
+    bool Dataset::HasPointCloud(int index) {
+        Flush();
+        FILE* file = fopen(GetFileName(index, ".pcl").c_str(), "rb");
+        if (!file)
+            return false;
+        fclose(file);
+        return true;
+    }
+
     Tango3DR_PointCloud Dataset::ReadPointCloud(int index) {
         Flush();
 
         Tango3DR_PointCloud t3dr_depth;
         t3dr_depth.num_points = 0;
         FILE* file = fopen(GetFileName(index, ".pcl").c_str(), "rb");
-        if (!file || (fread(&t3dr_depth.num_points, sizeof(uint32_t), 1, file) != 1))
+        if (!file) {
+            //written last for a frame (reconstr.cc): a killed process can leave it out
+            Errors::Report("dataset: frame without point cloud", index);
+        } else if (fread(&t3dr_depth.num_points, sizeof(uint32_t), 1, file) != 1) {
+            Errors::Report("dataset: empty point cloud file", index);
             t3dr_depth.num_points = 0;
+        }
 
 #ifdef ANDROID
         Tango3DR_PointCloud_init(t3dr_depth.num_points, &t3dr_depth);
 #else
         t3dr_depth.points = new Tango3DR_Vector4[t3dr_depth.num_points];
 #endif
+        t3dr_depth.timestamp = 0; //not stored in the .pcl
         if (file) {
-            if (fread(t3dr_depth.points, sizeof(Tango3DR_Vector4), t3dr_depth.num_points, file) != t3dr_depth.num_points)
-                LOGE("Dataset: point cloud %d is truncated", index);
+            size_t read = t3dr_depth.num_points == 0 ? 0 :
+                          fread(t3dr_depth.points, sizeof(Tango3DR_Vector4), t3dr_depth.num_points, file);
+            if (read != t3dr_depth.num_points) {
+                //keep only the points that were read, never uninitialised ones
+                Errors::Report("dataset: truncated point cloud", index);
+                t3dr_depth.num_points = (uint32_t)read;
+            }
             fclose(file);
         }
         return t3dr_depth;
