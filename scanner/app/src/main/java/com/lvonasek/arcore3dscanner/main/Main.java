@@ -250,7 +250,7 @@ public class Main extends AbstractActivity implements View.OnClickListener,
                   File ai = isFaceModeOn(Main.this) ? null : AiDepth.enhance(Main.this, i);
                   if (ai != null) i = ai;
                   JNI.texturize(i.getAbsolutePath().getBytes(), o.getAbsolutePath().getBytes(), poiss, analy);
-                  if (ai != null) ai.delete(); // untextured intermediate in the dataset folder
+                  AiDepth.removeIntermediate(ai); // untextured model_ai.obj/.mtl in the dataset folder
                   Service.finish(o.getAbsolutePath());
                 }
               });

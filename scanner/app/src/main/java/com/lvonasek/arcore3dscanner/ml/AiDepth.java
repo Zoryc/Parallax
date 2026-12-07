@@ -136,6 +136,16 @@ public final class AiDepth {
     }
   }
 
+  /** Deletes the model_ai.obj that enhance() returned and the .mtl texturing wrote next to it. */
+  public static void removeIntermediate(File ai) {
+    if (ai == null)
+      return;
+    String path = ai.getPath();
+    File mtl = new File(path.substring(0, path.length() - 4) + ".mtl");
+    if (!ai.delete() || (mtl.exists() && !mtl.delete()))
+      Log.w(TAG, "could not delete " + ai + " / " + mtl);
+  }
+
   /**
    * Back or Cancel pressed while the post-processing runs (FileManager): stops the AI depth
    * rebuild, and the post-processing textures the ARCore-only model instead. Returns true if a
