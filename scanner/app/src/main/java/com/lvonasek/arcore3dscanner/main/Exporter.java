@@ -103,9 +103,10 @@ public class Exporter
     for (File f : replaced) {
       if (!f.exists())
         continue;
+      //f may be a folder: an old model of this name after makeStructure (<name>.obj/)
       File backup = new File(f.getParentFile(), "." + f.getName() + BACKUP_POSTFIX);
-      if (backup.exists() && !backup.delete())
-        Log.w(AbstractActivity.TAG, "Unable to remove the stale " + backup);
+      if (backup.exists())
+        IO.deleteRecursive(backup);
       if (!f.renameTo(backup)) {
         Log.e(AbstractActivity.TAG, "Unable to set " + f + " aside, the model is not saved");
         restoreBackups(backups);
@@ -136,10 +137,11 @@ public class Exporter
 
     //every new file is in place: the old ones can go
     for (File[] b : backups) {
-      if (b[1].delete())
-        Log.d(AbstractActivity.TAG, "Old " + b[0] + " replaced");
-      else
+      IO.deleteRecursive(b[1]);
+      if (b[1].exists())
         Log.w(AbstractActivity.TAG, "Unable to remove " + b[1]);
+      else
+        Log.d(AbstractActivity.TAG, "Old " + b[0] + " replaced");
     }
 
     //copy GPS file
