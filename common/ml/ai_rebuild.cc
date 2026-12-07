@@ -15,6 +15,7 @@
 
 #include <data/image.h>
 #include <ml/depth_align.h>
+#include <thread/errors.h>
 #include <thread/reconstr.h>
 
 // adb logcat -s 3DScanAI
@@ -47,22 +48,17 @@ namespace oc {
             };
 
             // <n>.tms: "timestamp sharpness cx cy fx fy" (texturize.cc); older datasets have
-            // the intrinsics only in state.txt
+            // the intrinsics only in state.txt. Read through the Dataset (it waits for the
+            // queued writes, step 4).
             Intrinsics ReadIntrinsics(Dataset* dataset, int index, const Intrinsics& fallback) {
                 Intrinsics k = fallback;
-                FILE* file = fopen(dataset->GetFileName(index, ".tms").c_str(), "r");
-                if (file) {
-                    double v[6] = {0};
-                    int n = 0;
-                    while (n < 6 && fscanf(file, "%lf", &v[n]) == 1) n++;
-                    fclose(file);
-                    if (n >= 6 && v[4] > 0 && v[5] > 0) {
-                        k.cx = (float)v[2];
-                        k.cy = (float)v[3];
-                        k.fx = (float)v[4];
-                        k.fy = (float)v[5];
-                        k.ok = true;
-                    }
+                double v[6] = {0};
+                if (dataset->ReadFrameInfo(index, v) >= 6 && v[4] > 0 && v[5] > 0) {
+                    k.cx = (float)v[2];
+                    k.cy = (float)v[3];
+                    k.fx = (float)v[4];
+                    k.fy = (float)v[5];
+                    k.ok = true;
                 }
                 return k;
             }
@@ -242,6 +238,9 @@ namespace oc {
             } release{r};
 
             Dataset* dataset = r->dataset;
+            // every queued dataset write (3dr-writer, step 4) on disk before anything is read:
+            // the frame images below are read with Image, not through the Dataset
+            dataset->Flush();
             int count = 0, width = 0, height = 0;
             double cx = 0, cy = 0, fx = 0, fy = 0;
             dataset->ReadState(count, width, height, cx, cy, fx, fy);
@@ -257,14 +256,20 @@ namespace oc {
             // around the current one (a sliding window of 2 * neighbours + 1 frames, so long scans
             // do not hold every frame's points)
             std::vector<glm::mat4> poses(count);
-            for (int i = 0; i < count; i++)
-                poses[i] = dataset->ReadPose(i)[COLOR_CAMERA];
+            std::vector<bool> has_pose(count);
+            for (int i = 0; i < count; i++) {
+                has_pose[i] = dataset->HasPose(i);
+                if (has_pose[i])
+                    poses[i] = dataset->ReadPose(i)[COLOR_CAMERA];
+            }
             std::map<int, std::vector<glm::vec3> > window;
             auto confident_world = [&](int j) -> const std::vector<glm::vec3>& {
                 auto it = window.find(j);
                 if (it != window.end())
                     return it->second;
                 std::vector<glm::vec3>& out = window[j];
+                if (!has_pose[j])
+                    return out;   // no pose: its points cannot be placed in the world
                 Tango3DR_PointCloud pcl = dataset->ReadPointCloud(j);
                 for (uint32_t k = 0; k < pcl.num_points; k++) {
                     const float* p = pcl.points[k];
@@ -287,7 +292,6 @@ namespace oc {
                 return false;
             }
             const int scale = width > 1000 ? 3 : 1;
-            r->texturize.SetCalibration(r->scan.Context(), dataset, scale);
             Tango3DR_ImageBuffer grey;
             grey.width = (uint32_t)width / scale;
             grey.height = (uint32_t)height / scale;
@@ -313,6 +317,14 @@ namespace oc {
 
                 while (!window.empty() && window.begin()->first < i - options.neighbours)
                     window.erase(window.begin());
+                // as Reconstruction::Undo (step 4): a frame without its pose would be fused at the
+                // origin, and each frame is fused with its own intrinsics
+                if (!has_pose[i]) {
+                    Errors::Report("AI depth: frame without pose", i);
+                    stats.failed++;
+                    continue;
+                }
+                r->texturize.SetCalibration(r->scan.Context(), dataset, i, scale);
                 Tango3DR_PointCloud pcl = dataset->ReadPointCloud(i);
                 const glm::mat4& pose = poses[i];
                 const glm::mat4 world2cam = glm::inverse(pose);
