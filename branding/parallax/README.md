@@ -1,5 +1,7 @@
 # Parallax: app icon concepts
 
+> **Chosen: [02 Facet](concept-02-facet/)** (2026-12-06). Its folder also has a `notification.svg`, a 24 dp white glyph for the status bar (`ic_stat_*`). That glyph uses 7 faces instead of 10, so its gaps stay a full 1 dp wide at 24 px. Wiring it into `mipmap-anydpi-v26` and renaming the app are a separate, later task.
+
 Ten candidate icons for the app's new name, **Parallax**. The app builds textured 3D models with an ordinary phone camera. Depth comes from parallax, the shift between views as the phone moves, and all processing happens on the phone. None of the concepts reuse the original 3D Live Scanner icon (a gradient circle with "3D" in it).
 
 Open **[preview.html](preview.html)** in a browser. It is self-contained and shows every concept:
@@ -49,10 +51,11 @@ The script warns if any tracked point leaves the safe circle. `tools/preview_tem
 ### Small-size and similarity notes (from the rendered preview)
 
 - **Strongest at 24 px:** 01 Shift, 04 Block P, 05 Lens Cube, 09 Sweep and 10 Tunnel. Their silhouettes still read in the notification glyph.
+- **Facet after it was chosen:** its monochrome gaps went from 2.6 to 3 dp, and it gained the dedicated 7-face notification glyph described above. Both now read as a faceted gem at 24 px.
 - **Weakest at 24 px:**
   - 07 Baseline thins to a "∧" with dots. Its rays were thickened to 4.5 dp to help.
   - 06 Cloud becomes a dotted disc: it still looks round, but you can no longer tell it is points.
-  - 02 Facet's mesh lines merge in the monochrome glyph.
+  - 02 Facet's mesh lines merged in the cropped monochrome glyph; its dedicated `notification.svg` fixes this.
 - **Resemblance to check before choosing:**
   - 08 Diorama has a hexagonal, cube-like silhouette, the shape most common among 3D-scanner logos.
   - 05 Lens Cube is a fairly generic camera glyph.
@@ -60,7 +63,9 @@ The script warns if any tracked point leaves the safe circle. `tools/preview_tem
   - 10's monochrome arch can read as a door or a padlock.
 - **Kept apart deliberately:** no purple-to-blue gradient circle (the original app's icon), no "3D" text, and no cyan-on-black scan look.
 
-## Recommendation: top 3
+## Recommendation before the choice: top 3
+
+Facet was chosen afterwards; this was the original shortlist.
 
 1. **01 Shift.** It is the most literal picture of the name: two views offset sideways, with depth in the overlap. It is abstract enough to own, has a crisp silhouette at every size, and its monochrome version (chevron and diamond) stays clear as a notification icon.
 2. **04 Block P.** It is the boldest and most legible at 24 px. As a lettermark it builds name recognition, and the extrusion carries the "depth from a flat image" idea. The amber colour also stands out from the dark or blue icons common in this category.

@@ -195,10 +195,25 @@ def c02():
         b = (cx * light[0] + cy * light[1] + z * light[2]) / n
         idx = max(0, min(4, int((b - 0.15) / 0.17)))
         cols.append(f'<polygon fill="{shades[idx]}" points="{pts(inset(list(face), 0.7))}"/>')
-        monos.append(f'<polygon points="{pts(inset(list(face), 1.3))}"/>')
-    fg = svg("\n".join(cols))
-    mono = svg(f'<g fill="{MONO}">\n' + "\n".join(monos) + "\n</g>")
-    return fg, bg_radial("#145664", "#08262E", 0.35, 0.3, 0.9), mono
+        monos.append(f'<polygon points="{pts(inset(list(face), 1.5))}"/>')
+    fg = svg(NL.join(cols))
+    mono = svg(f'<g fill="{MONO}">' + NL + NL.join(monos) + NL + "</g>")
+    # Notification glyph (24 dp, unmasked): 7 faces instead of 10 so the gaps
+    # stay a full 1 dp wide. Each outer pair of triangles is coplanar in this
+    # projection (T lies on the H-H chord), so it merges into one triangle.
+    k, cc = 10.5 / R, 12.0
+
+    def n(p):
+        return (cc + (p[0] - C) * k, cc + (p[1] - C) * k)
+    simple = [
+        (T[30], T[150], T[270]),
+        (T[30], T[150], H[90]), (T[150], T[270], H[210]), (T[270], T[30], H[330]),
+        (H[90], H[30], H[330]), (H[210], H[150], H[90]), (H[330], H[270], H[210]),
+    ]
+    glyph = "".join(f'<polygon points="{pts(inset([n(p) for p in face], 0.5))}"/>' for face in simple)
+    notif = ('<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" width="24" height="24">' + NL
+             + f'<g fill="#FFFFFF">{glyph}</g>' + NL + "</svg>" + NL)
+    return fg, bg_radial("#145664", "#08262E", 0.35, 0.3, 0.9), mono, notif
 
 
 # ------------------------------------------------------------ 03 Contour
@@ -509,14 +524,19 @@ def c10():
 def main():
     meta = []
     for c in CONCEPTS:
-        fg, bg, mono = c["fn"]()
+        layers = c["fn"]()
+        fg, bg, mono = layers[:3]
+        notif = layers[3] if len(layers) > 3 else None
         check_fit(c["name"])
         folder = os.path.join(ROOT, f"concept-{c['num']:02d}-{c['slug']}")
         os.makedirs(folder, exist_ok=True)
-        for fname, data in (("foreground.svg", fg), ("background.svg", bg), ("monochrome.svg", mono)):
+        files = [("foreground.svg", fg), ("background.svg", bg), ("monochrome.svg", mono)]
+        if notif:
+            files.append(("notification.svg", notif))
+        for fname, data in files:
             with open(os.path.join(folder, fname), "w", encoding="utf-8", newline="\n") as fh:
                 fh.write(data)
-        meta.append(dict(c, fg=fg, bg=bg, mono=mono, folder=os.path.basename(folder)))
+        meta.append(dict(c, fg=fg, bg=bg, mono=mono, notif=notif, folder=os.path.basename(folder)))
     build_preview(meta)
 
 
@@ -526,7 +546,7 @@ def build_preview(meta):
     with open(tpl_path, encoding="utf-8") as fh:
         tpl = fh.read()
     data = [dict(num=m["num"], slug=m["slug"], folder=m["folder"], name=m["name"], rationale=m["rationale"],
-                 palette=m["palette"], fg=m["fg"], bg=m["bg"], mono=m["mono"]) for m in meta]
+                 palette=m["palette"], fg=m["fg"], bg=m["bg"], mono=m["mono"], notif=m["notif"]) for m in meta]
     out = tpl.replace("/*__DATA__*/[]", json.dumps(data, ensure_ascii=False))
     with open(os.path.join(ROOT, "preview.html"), "w", encoding="utf-8", newline="\n") as fh:
         fh.write(out)

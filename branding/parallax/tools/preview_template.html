@@ -65,6 +65,7 @@ section.c{border-top:1px solid var(--line)}
 .layer img{width:100%;height:100%;display:block}
 .layer .box{position:absolute;inset:16.67%;border:1px solid rgba(255,46,126,.8)}
 .layer .cir{position:absolute;inset:19.44%;border:1px dashed rgba(255,46,126,.95);border-radius:50%}
+.pick{display:inline-block;vertical-align:middle;font:600 13px/1 Inter,sans-serif;background:#3FD6BE;color:#06302a;border-radius:999px;padding:6px 10px;margin-left:8px}
 .note{font-size:13px;color:var(--mute);margin-top:10px}
 @media(max-width:900px){.hero{grid-template-columns:repeat(2,minmax(0,1fr))}.lu{grid-template-columns:repeat(5,minmax(0,1fr))}}
 @media(max-width:600px){.grid2{grid-template-columns:minmax(0,1fr)}.head{grid-template-columns:minmax(0,1fr)}.mx{gap:8px 10px}}
@@ -73,6 +74,7 @@ section.c{border-top:1px solid var(--line)}
 <body>
 <header class="band"><div class="wrap">
   <h1>Parallax: ten icon concepts, proofed</h1>
+  <p class="lead"><strong>Chosen: <a href="#c02" style="color:inherit">02 Facet</a>.</strong> Facet also has its own 24 dp notification glyph (7 faces instead of 10), used in its notification rows below.</p>
   <p class="lead">Each concept is an Android adaptive icon (108 dp foreground + background, plus a monochrome layer for themed icons). Below: every concept at 192, 96, 48 and 24 px under circle, squircle and rounded-square masks, on light and dark wallpapers, themed, as a 24 dp notification glyph, and in a home-screen row.</p>
   <div class="bar">
     <label><input type="checkbox" id="safe"> Show the 66 dp safe circle</label>
@@ -85,6 +87,7 @@ section.c{border-top:1px solid var(--line)}
 <script>
 {
 const DATA = /*__DATA__*/[];
+const CHOSEN = 2;
 const uri = s => 'data:image/svg+xml;charset=utf-8,' + encodeURIComponent(s).replace(/'/g, '%27');
 const sq = (() => { let d = ''; for (let i = 0; i <= 64; i++) { const t = i / 64 * 2 * Math.PI, c = Math.cos(t), s = Math.sin(t);
   const x = 50 + 50 * Math.sign(c) * Math.abs(c) ** (2 / 5), y = 50 + 50 * Math.sign(s) * Math.abs(s) ** (2 / 5);
@@ -95,7 +98,7 @@ const MASKS = {
   rounded: uri('<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 100 100"><rect width="100" height="100" rx="22"/></svg>')
 };
 const THEMED = { light: ['#dce4f5', '#1f3760'], dark: ['#2b3242', '#c9d6f2'] };
-const U = DATA.map(c => ({ fg: uri(c.fg), bg: uri(c.bg), mono: uri(c.mono) }));
+const U = DATA.map(c => ({ fg: uri(c.fg), bg: uri(c.bg), mono: uri(c.mono), notif: c.notif ? uri(c.notif) : null }));
 const mk = m => `-webkit-mask-image:url('${MASKS[m]}');mask-image:url('${MASKS[m]}')`;
 function icon(i, size, mask, themed) {
   const st = `width:${size}px;height:${size}px;${mk(mask)}`;
@@ -105,8 +108,10 @@ function icon(i, size, mask, themed) {
 }
 function notif(i, size, color) {
   // notification glyphs are unmasked: the 66 dp safe square fills the 24 dp slot
-  const full = size * 108 / 66, off = -size * 21 / 66;
-  return `<div style="width:${size}px;height:${size}px;position:relative;overflow:hidden"><div style="position:absolute;left:${off}px;top:${off}px;width:${full}px;height:${full}px;background:${color};-webkit-mask-image:url('${U[i].mono}');mask-image:url('${U[i].mono}');-webkit-mask-size:100% 100%;mask-size:100% 100%"></div></div>`;
+  // a concept with its own 24 dp notification.svg uses it as is
+  const own = U[i].notif, src = own || U[i].mono;
+  const full = own ? size : size * 108 / 66, off = own ? 0 : -size * 21 / 66;
+  return `<div style="width:${size}px;height:${size}px;position:relative;overflow:hidden"><div style="position:absolute;left:${off}px;top:${off}px;width:${full}px;height:${full}px;background:${color};-webkit-mask-image:url('${src}');mask-image:url('${src}');-webkit-mask-size:100% 100%;mask-size:100% 100%"></div></div>`;
 }
 const pad = n => String(n).padStart(2, '0');
 document.getElementById('nav').innerHTML = DATA.map(c => `<a href="#c${pad(c.num)}">${pad(c.num)} ${c.name}</a>`).join('');
@@ -134,7 +139,7 @@ document.getElementById('main').innerHTML = DATA.map((c, i) => {
     `<div class="wall mx ${w}"><b>Themed, ${t}</b><b>96 px</b><b>48 px</b><b>24 px</b><b>squircle</b>${[96, 48, 24].map(s => icon(i, s, 'squircle', t)).join('')}
      <b>notification</b><div class="notif" style="grid-column:span 3;background:${t === 'dark' ? '#101114' : '#f1f1f3'};color:${t === 'dark' ? '#ddd' : '#333'}">${notif(i, 24, t === 'dark' ? '#fff' : '#1f1f24')}${notif(i, 18, t === 'dark' ? '#fff' : '#1f1f24')} <span>Parallax · scan saved</span></div></div>`).join('');
   return `<section class="c band" id="c${pad(c.num)}"><div class="wrap">
-    <div class="head"><div><span class="num">Concept ${pad(c.num)} · ${c.folder}</span><h2>${c.name}</h2><p class="lead">${c.rationale}</p></div>
+    <div class="head"><div><span class="num">Concept ${pad(c.num)} · ${c.folder}</span><h2>${c.name}${c.num === CHOSEN ? ' <span class="pick">Chosen</span>' : ''}</h2><p class="lead">${c.rationale}</p></div>
     <div class="sw">${c.palette.map(([h, n]) => `<span><i style="background:${h}"></i><code>${h}</code> ${n}</span>`).join('')}</div></div>
     <div class="hero">
       <div class="wl">${icon(i, 192, 'circle')}<small>192 px · circle</small></div>
