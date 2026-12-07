@@ -45,7 +45,8 @@ Java_com_lvonasek_arcore3dscanner_ml_AiDepth_nativeRebuild(JNIEnv* env, jclass, 
     options.model.prompt_width = prompt_width;
     options.model.prompt_height = prompt_height;
     options.model.precision = fp16 ? oc::ml::Precision::FP16 : oc::ml::Precision::FP32;
-    g_cancel = false;
+    // g_cancel is not reset here: a cancel sent between AiDepth.enhance marking the rebuild
+    // as running and this call must still stop it. AiDepth resets it after the rebuild.
     oc::ml::AiRebuildStats stats;
     std::string error;
     bool ok = oc::ml::AiRebuild(oc::g_reconstruction, options, &g_cancel, &stats, &error);
@@ -69,6 +70,11 @@ Java_com_lvonasek_arcore3dscanner_ml_AiDepth_nativeRebuild(JNIEnv* env, jclass, 
 extern "C" JNIEXPORT void JNICALL
 Java_com_lvonasek_arcore3dscanner_ml_AiDepth_nativeCancel(JNIEnv*, jclass) {
     g_cancel = true;
+}
+
+extern "C" JNIEXPORT void JNICALL
+Java_com_lvonasek_arcore3dscanner_ml_AiDepth_nativeResetCancel(JNIEnv*, jclass) {
+    g_cancel = false;
 }
 
 extern "C" JNIEXPORT jstring JNICALL

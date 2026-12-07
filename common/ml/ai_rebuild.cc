@@ -218,6 +218,10 @@ namespace oc {
             AiRebuildStats stats;
             const double t_start = NowS();
             std::string load_error;
+            if (cancel && cancel->load()) {
+                if (error) *error = "cancelled";
+                return false;
+            }
             AI_LOG("AI depth rebuild: loading %s %s (%s)", options.model.name.c_str(),
                    options.model.version.c_str(), options.model.path.c_str());
             std::unique_ptr<DepthEstimator> estimator = DepthEstimator::Load(options.model, &load_error);
@@ -249,21 +253,29 @@ namespace oc {
             state_k.cx = (float)cx; state_k.cy = (float)cy; state_k.fx = (float)fx; state_k.fy = (float)fy;
             state_k.ok = fx > 0 && fy > 0;
 
-            // confident ARCore points of every frame in world coordinates (for the neighbours)
+            // poses of all frames; confident ARCore points in world coordinates only for the frames
+            // around the current one (a sliding window of 2 * neighbours + 1 frames, so long scans
+            // do not hold every frame's points)
             std::vector<glm::mat4> poses(count);
-            std::vector<std::vector<glm::vec3> > world(count);
-            for (int i = 0; i < count; i++) {
+            for (int i = 0; i < count; i++)
                 poses[i] = dataset->ReadPose(i)[COLOR_CAMERA];
-                Tango3DR_PointCloud pcl = dataset->ReadPointCloud(i);
+            std::map<int, std::vector<glm::vec3> > window;
+            auto confident_world = [&](int j) -> const std::vector<glm::vec3>& {
+                auto it = window.find(j);
+                if (it != window.end())
+                    return it->second;
+                std::vector<glm::vec3>& out = window[j];
+                Tango3DR_PointCloud pcl = dataset->ReadPointCloud(j);
                 for (uint32_t k = 0; k < pcl.num_points; k++) {
                     const float* p = pcl.points[k];
                     if (p[3] >= kConfidentWeight && p[2] > 0.05f) {
-                        glm::vec4 v = poses[i] * glm::vec4(p[0], p[1], p[2], 1.0f);
-                        world[i].emplace_back(v / v.w);
+                        glm::vec4 v = poses[j] * glm::vec4(p[0], p[1], p[2], 1.0f);
+                        out.emplace_back(v / v.w);
                     }
                 }
                 Tango3DR_PointCloud_destroy(&pcl);
-            }
+                return out;
+            };
 
             // fresh Tango3DR context, as Reconstruction::Undo does
             {
@@ -299,6 +311,8 @@ namespace oc {
                 r->texturize.SetEvent(ev.str());
                 stats.frames++;
 
+                while (!window.empty() && window.begin()->first < i - options.neighbours)
+                    window.erase(window.begin());
                 Tango3DR_PointCloud pcl = dataset->ReadPointCloud(i);
                 const glm::mat4& pose = poses[i];
                 const glm::mat4 world2cam = glm::inverse(pose);
@@ -355,8 +369,9 @@ namespace oc {
                         // and a fit that agrees with the frames around it (temporal smoothing)
                         for (int j = std::max(0, i - options.neighbours); j <= std::min(count - 1, i + options.neighbours); j++) {
                             if (j == i) continue;
-                            for (size_t n = 0; n < world[j].size(); n += 2) {
-                                glm::vec4 c = world2cam * glm::vec4(world[j][n], 1.0f);
+                            const std::vector<glm::vec3>& world = confident_world(j);
+                            for (size_t n = 0; n < world.size(); n += 2) {
+                                glm::vec4 c = world2cam * glm::vec4(world[n], 1.0f);
                                 if (c.z <= 0.05f) continue;
                                 float u = k.fx * c.x / c.z + k.cx, v = k.fy * c.y / c.z + k.cy;
                                 if (u < 0 || v < 0 || u >= width || v >= height) continue;

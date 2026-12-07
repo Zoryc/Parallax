@@ -41,6 +41,7 @@ namespace oc {
                 LITERT_FN(LiteRtSetOptionsHardwareAccelerators)
                 LITERT_FN(LiteRtCreateOpaqueOptions)
                 LITERT_FN(LiteRtAddOpaqueOptions)
+                LITERT_FN(LiteRtDestroyOpaqueOptions)
                 LITERT_FN(LiteRtCreateCompiledModel)
                 LITERT_FN(LiteRtDestroyCompiledModel)
                 LITERT_FN(LiteRtGetCompiledModelInputBufferRequirements)
@@ -89,6 +90,7 @@ namespace oc {
                     LITERT_SYM(LiteRtSetOptionsHardwareAccelerators)
                     LITERT_SYM(LiteRtCreateOpaqueOptions)
                     LITERT_SYM(LiteRtAddOpaqueOptions)
+                    LITERT_SYM(LiteRtDestroyOpaqueOptions)
                     LITERT_SYM(LiteRtCreateCompiledModel)
                     LITERT_SYM(LiteRtDestroyCompiledModel)
                     LITERT_SYM(LiteRtGetCompiledModelInputBufferRequirements)
@@ -112,6 +114,12 @@ namespace oc {
 
             // Payload of an opaque options entry: LiteRT encodes them as "key = value\n" lines
             // (litert/core/litert_options_encoder.h); identifiers from litert/c/options/*.cc.
+            // Payload format and identifiers checked against LiteRT v2.4.1: litert/c/options/
+            // litert_gpu_options.cc ("gpu_options", key "precision", LiteRtDelegatePrecision 1 FP16 /
+            // 2 FP32, read by runtime/accelerators/gpu/ml_drift_delegate_create.cc through
+            // LrtCreateGpuOptionsFromToml) and litert_cpu_options.cc ("cpu_options", "num_threads").
+            // On the S20 FE FP16 runs DA V2 Small 518x294 in 100 ms and FP32 in 219 ms, so the
+            // precision is applied (tools/ml/README.md).
             LiteRtOpaqueOptions MakeOpaque(Api* api, const char* identifier, const std::string& toml) {
                 char* payload = (char*)malloc(toml.size() + 1);
                 memcpy(payload, toml.c_str(), toml.size() + 1);
@@ -155,17 +163,30 @@ namespace oc {
             if (s != kLiteRtStatusOk) return fail("LiteRtCreateOptions", s);
             api->LiteRtSetOptionsHardwareAccelerators(options, accelerator == Accelerator::GPU ?
                     (kLiteRtHwAcceleratorGpu | kLiteRtHwAcceleratorCpu) : kLiteRtHwAcceleratorCpu);
+            std::string applied = accelerator == Accelerator::GPU ? "GPU (CPU for unsupported ops)" : "CPU";
+            auto add = [&](const char* identifier, const std::string& toml) {
+                LiteRtOpaqueOptions opaque = MakeOpaque(api, identifier, toml);
+                if (!opaque) {
+                    applied += std::string(", ") + identifier + " NOT set";
+                    return;
+                }
+                if (api->LiteRtAddOpaqueOptions(options, opaque) != kLiteRtStatusOk) {
+                    api->LiteRtDestroyOpaqueOptions(opaque);   // not owned by options then
+                    applied += std::string(", ") + identifier + " NOT added";
+                    return;
+                }
+                std::string line = toml;
+                while (!line.empty() && line.back() == '\n') line.pop_back();
+                applied += std::string(", ") + identifier + " {" + line + "}";
+            };
             if (accelerator == Accelerator::GPU && precision != Precision::DEFAULT) {
                 // LiteRtDelegatePrecision: 1 FP16, 2 FP32
-                std::string toml = std::string("precision = ") + (precision == Precision::FP16 ? "1" : "2") + "\n";
-                LiteRtOpaqueOptions gpu = MakeOpaque(api, "gpu_options", toml);
-                if (gpu) api->LiteRtAddOpaqueOptions(options, gpu);
+                add("gpu_options", std::string("precision = ") + (precision == Precision::FP16 ? "1" : "2") + "\n");
             }
-            if (cpu_threads > 0) {
-                LiteRtOpaqueOptions cpu = MakeOpaque(api, "cpu_options",
-                                                     "num_threads = " + std::to_string(cpu_threads) + "\n");
-                if (cpu) api->LiteRtAddOpaqueOptions(options, cpu);
-            }
+            if (cpu_threads > 0)
+                add("cpu_options", "num_threads = " + std::to_string(cpu_threads) + "\n");
+            AI_LOG("LiteRT options: %s (the backend LiteRT picks is logged under tag tflite: "
+                   "\"Replacing N out of N node(s) with delegate (LITERT_CL|LITERT_OPENGL)\")", applied.c_str());
             s = api->LiteRtCreateCompiledModel((LiteRtEnvironment)out->env_, (::LiteRtModel)out->model_, options,
                                               (LiteRtCompiledModel*)&out->compiled_);
             api->LiteRtDestroyOptions(options);

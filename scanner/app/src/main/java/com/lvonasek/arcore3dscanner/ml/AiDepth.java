@@ -1,6 +1,5 @@
 package com.lvonasek.arcore3dscanner.ml;
 
-import android.app.Activity;
 import android.content.Context;
 import android.content.SharedPreferences;
 import android.preference.PreferenceManager;
@@ -14,7 +13,6 @@ import java.io.File;
 import java.io.FileInputStream;
 import java.io.InputStream;
 import java.security.MessageDigest;
-import java.util.concurrent.atomic.AtomicBoolean;
 
 /**
  * Optional "Enhance with AI depth" (step 5), off by default. After a scan is saved, the
@@ -30,7 +28,8 @@ import java.util.concurrent.atomic.AtomicBoolean;
 public final class AiDepth {
 
   private static final String TAG = "3DScanAI";
-  private static final AtomicBoolean sRunning = new AtomicBoolean(false);
+  // guarded by AiDepth.class: a cancel is only sent to a rebuild that is running
+  private static boolean sRunning = false;
 
   private AiDepth() {}
 
@@ -95,8 +94,9 @@ public final class AiDepth {
   /**
    * Called by the post-processing (Main, before texturing) with the ARCore-only model it would
    * texture. If AI depth is on and a model is present, rebuilds the model from the dataset with
-   * AI depth, saves it next to the input as model_ai.obj and returns that file; otherwise, on
-   * failure or after cancel(), returns null and the caller keeps the ARCore-only model.
+   * AI depth, saves it next to the input as model_ai.obj and returns that file (the caller deletes
+   * it after texturing); otherwise, on failure or after cancelIfRunning(), returns null and the
+   * caller keeps the ARCore-only model.
    */
   public static File enhance(Context context, File input) {
     if (!isEnabled(context))
@@ -110,32 +110,45 @@ public final class AiDepth {
     if (!file.equals(getDownloadedFile(context, model)))
       Log.i(TAG, "using the model placed by hand: " + file + " (sha256 " + sha256(file) + ")");
     File output = new File(input.getParentFile(), "model_ai.obj");
-    sRunning.set(true);
+    File temp = new File(input.getParentFile(), "model_ai.tmp.obj");
+    synchronized (AiDepth.class) {
+      sRunning = true;
+    }
     try {
       boolean ok = nativeRebuild(file.getAbsolutePath(), model.name, model.version, model.kind, model.width,
               model.height, model.promptWidth, model.promptHeight, model.fp16);
       Log.i(TAG, "AI depth: " + nativeLastResult());
       if (!ok)
         return null;
-      if (!JNI.save(output.getAbsolutePath().getBytes())) {
+      // a half-written model never takes the place of model_ai.obj
+      if (!JNI.save(temp.getAbsolutePath().getBytes()) || !temp.renameTo(output)) {
         Log.e(TAG, "AI depth: saving " + output + " failed");
+        temp.delete();
+        output.delete();
         return null;
       }
       return output;
     } finally {
-      sRunning.set(false);
+      synchronized (AiDepth.class) {
+        sRunning = false;
+        nativeResetCancel();   // a cancel that came too late must not stop the next rebuild
+      }
     }
   }
 
   /**
-   * Back pressed during post-processing: stops the AI depth rebuild (the ARCore-only model is
-   * textured instead). Returns true if a rebuild was running.
+   * Back or Cancel pressed while the post-processing runs (FileManager): stops the AI depth
+   * rebuild, and the post-processing textures the ARCore-only model instead. Returns true if a
+   * rebuild was running (the caller then does nothing else). Call on the UI thread.
    */
-  public static boolean cancelIfRunning(Activity activity) {
-    if (!sRunning.get())
-      return false;
-    nativeCancel();
-    Toast.makeText(activity, R.string.ai_depth_skipped, Toast.LENGTH_LONG).show();
+  public static boolean cancelIfRunning(Context context) {
+    synchronized (AiDepth.class) {
+      if (!sRunning)
+        return false;
+      nativeCancel();
+    }
+    Log.i(TAG, "AI depth: skipped by the user");
+    Toast.makeText(context, R.string.ai_depth_skipped, Toast.LENGTH_LONG).show();
     return true;
   }
 
@@ -144,6 +157,8 @@ public final class AiDepth {
                                               boolean fp16);
 
   private static native void nativeCancel();
+
+  private static native void nativeResetCancel();
 
   private static native String nativeLastResult();
 }

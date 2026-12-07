@@ -101,15 +101,30 @@ namespace oc {
                     return nullptr;
                 }
             }
+            // the file must have exactly the layout of the spec (a wrong file pushed by hand is
+            // refused with its actual shapes in the error, never run with mismatched buffers)
             const Model& m = *out->model_;
             const int inputs = spec.kind == DepthKind::METRIC_PROMPT ? 2 : 1;
-            bool ok = (m.NumInputs() == inputs) && (m.NumOutputs() >= 1) &&
-                      (m.InputShape(0).Elements() == (size_t)3 * spec.width * spec.height) &&
-                      (m.OutputShape(0).Elements() == (size_t)spec.width * spec.height);
+            auto shape = [](const TensorShape& s) {
+                std::string t = "[";
+                for (size_t i = 0; i < s.dims.size(); i++) t += (i ? "," : "") + std::to_string(s.dims[i]);
+                return t + "]";
+            };
+            const std::vector<int> want_in = {1, 3, spec.height, spec.width};
+            const std::vector<int> want_out3 = {1, spec.height, spec.width};
+            const std::vector<int> want_out4 = {1, 1, spec.height, spec.width};
+            const std::vector<int> want_prompt = {1, 1, spec.prompt_height, spec.prompt_width};
+            bool ok = (m.NumInputs() == inputs) && (m.NumOutputs() >= 1) && (m.InputShape(0).dims == want_in) &&
+                      ((m.OutputShape(0).dims == want_out3) || (m.OutputShape(0).dims == want_out4));
             if (ok && inputs == 2)
-                ok = m.InputShape(1).Elements() == (size_t)spec.prompt_width * spec.prompt_height;
+                ok = m.InputShape(1).dims == want_prompt;
             if (!ok) {
-                if (error) *error = "model inputs/outputs do not match " + spec.name + " " + spec.version;
+                std::string got = std::to_string(m.NumInputs()) + " inputs";
+                for (int i = 0; i < m.NumInputs(); i++) got += " " + shape(m.InputShape(i));
+                got += ", output " + (m.NumOutputs() > 0 ? shape(m.OutputShape(0)) : std::string("none"));
+                if (error) *error = "the model file does not match " + spec.name + " " + spec.version +
+                                    " (expected input [1,3," + std::to_string(spec.height) + "," +
+                                    std::to_string(spec.width) + "]; the file has " + got + ")";
                 return nullptr;
             }
             return out;

@@ -46,15 +46,19 @@ namespace oc {
             const bool fitting = (kind != DepthKind::METRIC_PROMPT) || refine;
             if (fitting) {
                 // model value a and target t of the affine model t = s * a + b
-                std::vector<float> a(samples.size()), t(samples.size()), w(samples.size());
-                for (size_t i = 0; i < samples.size(); i++) {
-                    const AlignSample& s = samples[i];
-                    a[i] = kind == DepthKind::METRIC_PROMPT ? s.r * (prompt_max - prompt_min) + prompt_min : s.r;
-                    t[i] = kind == DepthKind::DISPARITY ? 1.0f / s.z : s.z;
-                    w[i] = s.weight;
+                std::vector<float> a, t, w;
+                a.reserve(samples.size()); t.reserve(samples.size()); w.reserve(samples.size());
+                for (const AlignSample& s : samples) {
+                    // a NaN/Inf from the model would poison every sum: leave such samples out
+                    if (!std::isfinite(s.r) || !std::isfinite(s.z) || s.z <= 0) continue;
+                    a.push_back(kind == DepthKind::METRIC_PROMPT ? s.r * (prompt_max - prompt_min) + prompt_min : s.r);
+                    t.push_back(kind == DepthKind::DISPARITY ? 1.0f / s.z : s.z);
+                    w.push_back(s.weight);
                 }
+                if ((int)a.size() < kMinSamples)
+                    return fit;
                 double sc = 1, sh = 0;
-                std::vector<float> robust(samples.size(), 1.0f);
+                std::vector<float> robust(a.size(), 1.0f);
                 for (int it = 0; it < kIterations; it++) {
                     // weighted normal equations of [a 1] [s b]^T = t
                     double saa = 0, sa = 0, s1 = 0, sat = 0, st = 0;
@@ -71,6 +75,8 @@ namespace oc {
                         return fit;
                     sc = (sat * s1 - sa * st) / det;
                     sh = (saa * st - sa * sat) / det;
+                    if (!std::isfinite(sc) || !std::isfinite(sh))
+                        return fit;
                     for (size_t i = 0; i < a.size(); i++) {
                         double r = std::fabs((sc * a[i] + sh - t[i]) / std::max(1e-6f, std::fabs(t[i])));
                         robust[i] = r <= kHuberDelta ? 1.0f : (float)(kHuberDelta / r);
@@ -86,7 +92,7 @@ namespace oc {
             int inliers = 0;
             for (const AlignSample& s : samples) {
                 float zp = fit.Metric(kind, s.r, prompt_min, prompt_max);
-                float e = zp > 0 ? std::fabs(zp - s.z) / s.z : 1.0f;
+                float e = (zp > 0 && std::isfinite(zp) && s.z > 0) ? std::fabs(zp - s.z) / s.z : 1.0f;
                 err.push_back(e);
                 if (e < kInlierError) inliers++;
             }

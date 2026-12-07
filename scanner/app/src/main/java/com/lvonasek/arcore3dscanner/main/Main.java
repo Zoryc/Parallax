@@ -250,6 +250,7 @@ public class Main extends AbstractActivity implements View.OnClickListener,
                   File ai = isFaceModeOn(Main.this) ? null : AiDepth.enhance(Main.this, i);
                   if (ai != null) i = ai;
                   JNI.texturize(i.getAbsolutePath().getBytes(), o.getAbsolutePath().getBytes(), poiss, analy);
+                  if (ai != null) ai.delete(); // untextured intermediate in the dataset folder
                   Service.finish(o.getAbsolutePath());
                 }
               });
@@ -526,8 +527,6 @@ public class Main extends AbstractActivity implements View.OnClickListener,
 
   @Override
   public void onBackPressed() {
-    if (AiDepth.cancelIfRunning(this))
-      return; // AI depth stops; the post-processing continues with the ARCore-only model
     if (mARBinded && !isFaceModeOn(this)) {
       pauseScanning();
       if (JNI.getScanSize() > 0) {

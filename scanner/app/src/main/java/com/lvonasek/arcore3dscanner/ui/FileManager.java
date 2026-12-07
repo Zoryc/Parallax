@@ -29,6 +29,7 @@ import android.widget.Toast;
 
 import com.google.ar.core.ArCoreApk;
 import com.lvonasek.arcore3dscanner.R;
+import com.lvonasek.arcore3dscanner.ml.AiDepth;
 import com.lvonasek.arcore3dscanner.main.Exporter;
 import com.lvonasek.arcore3dscanner.main.Main;
 import com.lvonasek.utils.Compatibility;
@@ -102,6 +103,8 @@ public class FileManager extends AbstractActivity implements View.OnClickListene
   @Override
   public void onBackPressed()
   {
+    if (AiDepth.cancelIfRunning(this))
+      return; // optional AI depth (step 5): skip it, the post-processing goes on without it
     if (mProgress.getVisibility() == View.VISIBLE) {
       System.exit(0);
     } else if (mAdapter.hasParent()) {
@@ -477,6 +480,8 @@ public class FileManager extends AbstractActivity implements View.OnClickListene
         startScanning();
       }
     } else if (id == R.id.service_cancel) {
+      if (AiDepth.cancelIfRunning(this))
+        return; // optional AI depth (step 5): skip it, the post-processing goes on without it
       Service.reset(this);
       System.exit(0);
     } else if (id == R.id.settings) {
