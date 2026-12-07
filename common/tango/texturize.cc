@@ -220,7 +220,7 @@ namespace oc {
             ss << i + 1;
             ss << "/";
             ss << frames.size();
-            event = ss.str();
+            SetEvent(ss.str());
 
             image.timestamp = 0;
             if (!dataset->HasPose(frames[i])) {
@@ -293,14 +293,14 @@ namespace oc {
 
     bool TangoTexturize::Init(std::string filename, bool verbose, bool ignoreConfig) {
         if (verbose)
-            event = "MERGE";
+            SetEvent("MERGE");
         Tango3DR_Mesh mesh;
         Tango3DR_Status ret;
         ret = Tango3DR_Mesh_loadFromObj(filename.c_str(), &mesh);
         if (ret != TANGO_3DR_SUCCESS) {
             Errors::Report("Tango3DR_Mesh_loadFromObj", ret);
             if (verbose)
-                event = "";
+                SetEvent("");
             return false;
         }
 
@@ -310,7 +310,7 @@ namespace oc {
             if (ret != TANGO_3DR_SUCCESS)
                 Errors::Report("Tango3DR_Mesh_destroy", ret);
             if (verbose)
-                event = "";
+                SetEvent("");
             return false;
         }
 
@@ -321,27 +321,27 @@ namespace oc {
         if (ret != TANGO_3DR_SUCCESS)
             Errors::Report("Tango3DR_Mesh_destroy", ret);
         if (!ok && verbose)
-            event = "";
+            SetEvent("");
         return ok;
     }
 
     bool TangoTexturize::Process(std::string filename, bool verbose, bool poisson) {
         //texturize mesh
         if (verbose)
-            event = "UNWRAP";
+            SetEvent("UNWRAP");
         Tango3DR_Mesh mesh;
         Tango3DR_Status ret;
         ret = Tango3DR_getTexturedMesh(context, &mesh);
         if (ret != TANGO_3DR_SUCCESS) {
             Errors::Report("Tango3DR_getTexturedMesh", ret);
             DestroyContext();
-            event = "";
+            SetEvent("");
             return false;
         }
 
         //save
         if (verbose)
-            event = "CONVERT";
+            SetEvent("CONVERT");
         ScaleMesh(&mesh, 1.0f / scale);
         ret = Tango3DR_Mesh_saveToObj(&mesh, filename.c_str());
         bool saved = ret == TANGO_3DR_SUCCESS;
@@ -354,7 +354,7 @@ namespace oc {
             Errors::Report("Tango3DR_Mesh_destroy", ret);
         DestroyContext();
         if (!saved) {
-            event = "";
+            SetEvent("");
             return false;
         }
 
@@ -402,7 +402,7 @@ namespace oc {
                 }
             }
         }
-        event = "";
+        SetEvent("");
         return true;
     }
 
@@ -417,7 +417,7 @@ namespace oc {
 
     bool TangoTexturize::CreateContext(Tango3DR_Mesh* mesh, bool verbose, bool ignoreConfig) {
         if (verbose)
-            event = "SIMPLIFY";
+            SetEvent("SIMPLIFY");
         DestroyContext();
         Tango3DR_Config textureConfig = Tango3DR_Config_create(TANGO_3DR_CONFIG_TEXTURING);
         if (!textureConfig) {

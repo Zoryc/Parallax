@@ -1,6 +1,9 @@
 #ifndef TANGO_TEXTURIZE_H
 #define TANGO_TEXTURIZE_H
 
+#include <mutex>
+#include <string>
+
 #include <data/dataset.h>
 #include <gl/opengl.h>
 
@@ -22,7 +25,9 @@ namespace oc {
         Tango3DR_TexturingContext Context() { return context; }
         void DeleteLast(Dataset* dataset);
         Tango3DR_Pose Extract3DRPose(glm::mat4 matrix);
-        std::string GetEvent() { return event; }
+        /** The progress text (a copy): the service-progress thread reads it while Undo, the AI
+         *  depth rebuild or texturing set it on another thread, so both go through event_mutex. */
+        std::string GetEvent() { std::lock_guard<std::mutex> lock(event_mutex); return event; }
         int GetLatestIndex(Dataset* dataset);
         /** Index of the last frame added by Add, without reading the dataset (live scan). */
         int GetLastAdded() { return poses - 1; }
@@ -39,7 +44,7 @@ namespace oc {
         /** Like SetCalibration, with frame `index`'s own intrinsics from its .tms if it has them. */
         void SetCalibration(Tango3DR_ReconstructionContext context, Dataset* dataset, int index, int scale);
         void SetDistortion(bool on) { useDistortion = on; }
-        void SetEvent(std::string value) { event = value; }
+        void SetEvent(std::string value) { std::lock_guard<std::mutex> lock(event_mutex); event = std::move(value); }
         void SetTextureParams(int detail, int res, int count) { meshSimplification = detail, textureResolution = res; textureCount = count; }
         void UpdatePoses(Dataset* dataset);
 
@@ -48,6 +53,7 @@ namespace oc {
         void ScaleMesh(Tango3DR_Mesh* mesh, float s);
 
         int poses;
+        std::mutex event_mutex;   // guards event only (a leaf lock: nothing is locked inside it)
         std::string event;
         Tango3DR_CameraCalibration camera;
         Tango3DR_TexturingContext context;

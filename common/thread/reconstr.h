@@ -61,7 +61,8 @@ namespace oc {
         // binder_: the right to use the frame_* fields, the Tango3DR context and the
         // dataset. Taken by the GL thread for a frame and given back by the worker
         // (see FrameToken); everybody else takes and gives it back on one thread.
-        // Lock order: binder_, then render_mutex_, then event_mutex_.
+        // Lock order: binder_, then render_mutex_, then event_mutex_ (then
+        // texturize.event_mutex, a leaf lock inside TangoTexturize::GetEvent/SetEvent).
         FrameToken binder_;
         std::mutex render_mutex_;
         std::mutex event_mutex_;
