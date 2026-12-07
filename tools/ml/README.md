@@ -148,8 +148,9 @@ bilinear).
 | Prompt DA Small (metric, prompt from the fit half) | 1.12 % / 99.5 % | 1.69 % / 97.0 % | 3.01 % / 83.5 % |
 
 Choice: **Depth Anything V2 Small, 518 × 294, FP16 on the GPU, with the local correction.** In the
-app (post-processing, AR session running) one inference takes about 240 ms; the app-level results
-are in docs/TESTING.md ("Step 5"). It
+app it takes 101 ms per frame, as here, once the manifest declares `libOpenCL.so` as a
+`uses-native-library` (without that, apps get LiteRT's OpenGL backend: about 240 ms); app-level
+results are in docs/TESTING.md ("Step 5"). It
 is the most accurate in large gaps (the case AI depth is for), the fastest at that size, and the
 smallest. DA3 Small is less accurate here and slower; Prompt DA Small is best when ARCore depth is
 close by (small gaps) but no better than nearest-neighbour filling in large gaps, where its prompt

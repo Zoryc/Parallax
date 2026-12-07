@@ -539,9 +539,12 @@ tap the `.dataset` in the file list → "Export as 3D model", once with the swit
   border ARCore points (not verified); whether any of it is a second, offset layer needs a look at the models
   (`desk_off/`, `desk_on/`, `wall_off/`, `wall_on/`).
 - Texture sharpness is unchanged (same frames; the extra desk atlas holds the new geometry).
-- Inference takes about 240 ms per frame in the app against 100 ms in the stand-alone benchmark;
-  the post-processing screen keeps the AR session and camera preview running, which probably shares
-  the GPU (not measured separately).
+- Inference took about 240 ms per frame in these runs against 100 ms in the stand-alone benchmark.
+  Cause (found in review, fixed in `d452a3e`): LiteRT used its OpenGL backend (`LITERT_OPENGL` in the
+  tflite log) because apps targeting Android 12+ may load the vendor `libOpenCL.so` only when the
+  manifest declares `<uses-native-library android:name="libOpenCL.so" android:required="false"/>`.
+  With it (release `b6ddbbc`, wall dataset again): `LITERT_CL`, **101–102 ms median per frame**
+  (96–104), AI step **31.1 s** instead of 44.4 s, same result (124 fits, 455,990 AI points).
 - **AI off costs nothing:** with the switch off, no `3DScanAI` line and no LiteRT load in the
   log for a live scan (`20261206_184409`, 160 fused frames in 60 s: 28.8 fps, 7.4 new depth frames/s,
   2.6 fused frames/s, frame job median 294 ms, PSS 390–420 MB, threads 81–93; step 2+3 merged build:
@@ -551,6 +554,12 @@ tap the `.dataset` in the file list → "Export as 3D model", once with the swit
 - Download UI (model hidden): switching AI depth on offers the 98 MB download; with the placeholder
   URL it fails, shows how to install the model by hand and the switch stays off; "AI depth model"
   shows "Not downloaded".
+- Skipping the AI step (review fix `d452a3e`): during post-processing the file list is on screen;
+  its Back and Cancel now stop only the AI step. Phone test: Back at frame 10 of 135 → "AI depth
+  skipped" toast, `3DScanAI: AI depth rebuild: cancelled at frame 10`, then the ARCore-only model was
+  textured and saved as usual (`logcat_back_skip.txt`).
+- The intermediate `model_ai.obj`/`.mtl` and `model_ai.tmp.mtl` are deleted after texturing
+  (checked on the phone: only `model.obj`/`.mtl` remain in the `.dataset` folder).
 - No crash or ANR in any of these runs.
 
 Found while testing (storage, step 4's area): `Documents/3D Live Scanner/dataset/` contained
