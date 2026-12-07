@@ -10,6 +10,7 @@ import java.io.FileInputStream;
 import java.util.ArrayList;
 import java.util.Collections;
 import java.util.HashSet;
+import java.util.LinkedHashSet;
 import java.util.Scanner;
 
 public class Exporter
@@ -62,21 +63,25 @@ public class Exporter
    * Documents/3D Live Scanner as filename.obj (or .ply). Returns the saved model, or null
    * if any file could not be moved: then the files already moved are moved back, so the
    * model stays complete in its source folder and the caller must not delete that folder.
+   *
+   * Overwriting a model of the same name: its files (and any other file a new one would
+   * replace) are first renamed aside in Documents, restored if the export fails and deleted
+   * only after every new file is in place, so a failed export never loses the old model.
    */
   public static File export(File file, String filename) {
     File file2save = null;
     File folder = new File(AbstractActivity.getPath(false));
     ArrayList<File[]> moves = new ArrayList<>();
+    LinkedHashSet<File> replaced = new LinkedHashSet<>();
 
     if (file.getAbsolutePath().endsWith(Exporter.EXT_OBJ)) {
       file2save = new File(folder, filename + Exporter.EXT_OBJ);
 
-      //delete old files during overwrite
+      //old model of the same name: all its files are replaced
       try {
         if (file2save.exists())
           for (String s : Exporter.getObjResources(file2save))
-            if (new File(folder, s).delete())
-              Log.d(AbstractActivity.TAG, "File " + s + " deleted");
+            replaced.add(new File(folder, s));
       } catch (Exception e) {
         e.printStackTrace();
       }
@@ -86,14 +91,28 @@ public class Exporter
       moves.add(new File[] {file, file2save});
     } else if (file.getAbsolutePath().endsWith(Exporter.EXT_PLY)) {
       file2save = new File(folder, filename + Exporter.EXT_PLY);
-
-      //delete old file during overwrite
-      if (file2save.exists())
-        file2save.delete();
       moves.add(new File[] {file, file2save});
     }
     if (file2save == null)
       return null;
+    for (File[] m : moves)
+      replaced.add(m[1]);
+
+    //overwrite: rename the files that will be replaced aside (same folder), all or nothing
+    ArrayList<File[]> backups = new ArrayList<>();
+    for (File f : replaced) {
+      if (!f.exists())
+        continue;
+      File backup = new File(f.getParentFile(), "." + f.getName() + BACKUP_POSTFIX);
+      if (backup.exists() && !backup.delete())
+        Log.w(AbstractActivity.TAG, "Unable to remove the stale " + backup);
+      if (!f.renameTo(backup)) {
+        Log.e(AbstractActivity.TAG, "Unable to set " + f + " aside, the model is not saved");
+        restoreBackups(backups);
+        return null;
+      }
+      backups.add(new File[] {f, backup});
+    }
 
     //move file from temp (app-specific storage) into Documents, all or nothing
     ArrayList<File[]> done = new ArrayList<>();
@@ -111,7 +130,16 @@ public class Exporter
       for (int i = done.size() - 1; i >= 0; i--)
         if (!IO.move(done.get(i)[1], done.get(i)[0]))
           Log.e(AbstractActivity.TAG, "Unable to move " + done.get(i)[1] + " back");
+      restoreBackups(backups);
       return null;
+    }
+
+    //every new file is in place: the old ones can go
+    for (File[] b : backups) {
+      if (b[1].delete())
+        Log.d(AbstractActivity.TAG, "Old " + b[0] + " replaced");
+      else
+        Log.w(AbstractActivity.TAG, "Unable to remove " + b[1]);
     }
 
     //copy GPS file
@@ -125,6 +153,22 @@ public class Exporter
     }
 
     return file2save;
+  }
+
+  /** Suffix of an old model file set aside while a model of the same name is saved. */
+  private static final String BACKUP_POSTFIX = ".replaced";
+
+  /** Puts the files export() set aside back (newest first). */
+  private static void restoreBackups(ArrayList<File[]> backups) {
+    for (int i = backups.size() - 1; i >= 0; i--) {
+      File original = backups.get(i)[0], backup = backups.get(i)[1];
+      if (original.exists())
+        Log.e(AbstractActivity.TAG, "Unable to restore " + original + ": it exists, the old file stays in " + backup);
+      else if (!backup.renameTo(original))
+        Log.e(AbstractActivity.TAG, "Unable to restore " + original + " from " + backup);
+      else
+        Log.d(AbstractActivity.TAG, "Old " + original + " restored");
+    }
   }
 
   public static boolean isFolder(String s) {
@@ -148,16 +192,15 @@ public class Exporter
 
   public static String getMtlResource(String obj)
   {
-    try
+    //closed on every path: an open file cannot be renamed on some file systems (export())
+    try (Scanner sc = new Scanner(new FileInputStream(obj)))
     {
-      Scanner sc = new Scanner(new FileInputStream(obj));
       while(sc.hasNext()) {
         String line = sc.nextLine();
         if (line.startsWith("mtllib")) {
           return line.substring(7);
         }
       }
-      sc.close();
     } catch (Exception e)
     {
       e.printStackTrace();
@@ -174,9 +217,8 @@ public class Exporter
       output.add(mtlLib);
       output.add(mtlLib + ".png");
       mtlLib = file.getParent() + "/" + mtlLib;
-      try
+      try (Scanner sc = new Scanner(new FileInputStream(mtlLib)))
       {
-        Scanner sc = new Scanner(new FileInputStream(mtlLib));
         while(sc.hasNext()) {
           String line = sc.nextLine();
           if (line.startsWith("map_") || line.startsWith("norm")) {
@@ -187,7 +229,6 @@ public class Exporter
             }
           }
         }
-        sc.close();
       } catch (Exception e)
       {
         e.printStackTrace();
