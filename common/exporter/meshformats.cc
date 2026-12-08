@@ -283,7 +283,7 @@ namespace oc {
         }
         Pad(bin, 0);
 
-        std::string json = "{\"asset\":{\"version\":\"2.0\",\"generator\":\"3D Live Scanner\"},"
+        std::string json = "{\"asset\":{\"version\":\"2.0\",\"generator\":\"Parallax\"},"
                            "\"extensionsUsed\":[\"KHR_materials_unlit\"],"
                            "\"scene\":0,\"scenes\":[{\"nodes\":[0]}],"
                            "\"nodes\":[{\"mesh\":0,\"name\":\"scan\"}],"
@@ -369,7 +369,7 @@ namespace oc {
 
         char header[512];
         int size = snprintf(header, sizeof(header),
-                            "ply\nformat binary_little_endian 1.0\ncomment 3D Live Scanner\n"
+                            "ply\nformat binary_little_endian 1.0\ncomment Parallax\n"
                             "element vertex %zu\nproperty float x\nproperty float y\nproperty float z\n"
                             "property float nx\nproperty float ny\nproperty float nz\n"
                             "property uchar red\nproperty uchar green\nproperty uchar blue\n"

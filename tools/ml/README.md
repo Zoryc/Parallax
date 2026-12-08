@@ -175,12 +175,12 @@ python tools\ml\eval.py score --dataset <scan>.dataset --work <dir> --size 518x2
 ```
 
 The phone side uses only `/data/local/tmp/ai3d`. A scan dataset: start a scan with "Capture a dataset";
-it is saved as `Documents/3D Live Scanner/<date>.dataset`.
+it is saved as `Documents/Parallax/<date>.dataset`.
 
 ## Installing a model by hand
 
 ```powershell
-adb push da2s_518x294_fp32.tflite /sdcard/Android/data/com.lvonasek.arcore3dscanner/files/ml/
+adb push da2s_518x294_fp32.tflite /sdcard/Android/data/io.github.zoryc.parallax/files/ml/
 ```
 
 The app uses a downloaded model (`files/ml/` in its private storage, SHA-256 checked) first, else

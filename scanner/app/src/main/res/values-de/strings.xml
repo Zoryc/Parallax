@@ -31,13 +31,8 @@
     <string name="show_normals">Normalen anzeigen</string>
     <string name="photo_mode">Foto-Modus</string>
 
-    <!-- Sketchfab uploader !-->
     <string name="description">Beschreibung:</string>
     <string name="model_name">Modellname:</string>
-    <string name="sketchfab_dialog_title">In Sketchfab hochladen</string>
-    <string name="sketchfab_pro">Beachten Sie, dass für eine Größe über 100 MB ein Sketchfab PRO-Konto erforderlich ist, da sonst der Upload fehlschlagen kann.</string>
-    <string name="sketchfab_upload_ready">Modell ist komprimiert und bereit zum Hochladen!</string>
-    <string name="sketchfab_uploading">Hochladen des Modells auf Sketchfab…</string>
     <string name="tags">Etikett:</string>
     <string name="upload">Hochladen</string>
     <string name="upload_size_is">Die Gesamtgröße zum Hochladen beträgt</string>
@@ -175,7 +170,6 @@
     <string-array name="shares">
         <item>Android Dialog</item>
         <item>Online-Konverter</item>
-        <item>Sketchfab</item>
         <item>glTF binary (.glb)</item>
         <item>PLY binary (.ply)</item>
     </string-array>

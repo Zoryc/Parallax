@@ -7,6 +7,11 @@
         android:key="cat_settings"
         android:title="@string/settings">
 
+        <Preference
+            android:key="pref_import_scans"
+            android:summary="@string/import_scans_summary"
+            android:title="@string/import_scans" />
+
         <PreferenceScreen
             android:key="src_hardware"
             android:title="@string/sensor_usage" >

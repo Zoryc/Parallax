@@ -35,7 +35,9 @@ android {
     ndkVersion = "28.2.13676358"
 
     defaultConfig {
-        applicationId = "com.lvonasek.arcore3dscanner"
+        // Parallax: its own applicationId, so it installs next to 3D Live Scanner (com.lvonasek.arcore3dscanner)
+        // instead of upgrading it. The Java/JNI package stays com.lvonasek.arcore3dscanner (namespace above).
+        applicationId = "io.github.zoryc.parallax"
         // 26 (Android 8.0): the code needs it. Video export uses
         // new MediaMuxer(FileDescriptor, int), which is API 26 (common/record/
         // com/lvonasek/record/Recorder.java; lint NewApi). ARCore itself needs 24.
@@ -44,7 +46,6 @@ android {
         targetSdk = 35
         versionCode = appVersionCode
         versionName = appVersionName
-        manifestPlaceholders = ['appAuthRedirectScheme': 'https://lvonasek.github.io/redirect.html']
         multiDexEnabled = true
         ndk {
             abiFilters 'arm64-v8a'
@@ -103,14 +104,12 @@ android {
 }
 
 dependencies {
-    implementation 'com.squareup.retrofit2:retrofit:2.9.0'
-    implementation 'com.squareup.retrofit2:converter-gson:2.9.0'
-    implementation 'com.squareup.retrofit2:converter-scalars:2.9.0'
     implementation 'com.google.ar:core:1.57.0'
     natives 'com.google.ar:core:1.57.0'
     implementation 'com.huawei.hms:arenginesdk:3.5.0.1'
     implementation files('src/main/libs/sdk-base-1.190.0.aar')
-    implementation 'net.openid:appauth:0.11.1'
+    // FileProvider. It used to come in through AppAuth (Sketchfab login, removed); same version as then.
+    implementation 'androidx.core:core:1.5.0'
 
     implementation 'org.jcodec:jcodec:0.2.3'
     implementation 'org.jcodec:jcodec-android:0.2.3'

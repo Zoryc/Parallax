@@ -43,7 +43,6 @@ public class Service extends android.app.Service
   public static final int SERVICE_NOT_RUNNING = 0;
   public static final int SERVICE_POSTPROCESS = 1;
   public static final int SERVICE_SAVE = 2;
-  public static final int SERVICE_SKETCHFAB = 3;
   public static final int SERVICE_PHOTOGRAMMETRY = 4;
 
   private static final String CHANNEL_ID = "processing";
@@ -138,7 +137,7 @@ public class Service extends android.app.Service
     PendingIntent pending = PendingIntent.getActivity(this, 0, open, PendingIntent.FLAG_IMMUTABLE);
     String title = text == null ? getString(R.string.app_name) : text;
     return new Notification.Builder(this, CHANNEL_ID)
-            .setSmallIcon(R.drawable.ic_save_small)
+            .setSmallIcon(R.drawable.ic_stat_parallax)
             .setContentTitle(title)
             .setContentText(message == null ? "" : message)
             .setOngoing(true)

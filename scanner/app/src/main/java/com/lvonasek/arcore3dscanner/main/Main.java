@@ -35,7 +35,6 @@ import androidx.core.content.FileProvider;
 
 import com.lvonasek.arcore3dscanner.R;
 import com.lvonasek.arcore3dscanner.ml.AiDepth;
-import com.lvonasek.arcore3dscanner.sketchfab.OAuth;
 import com.lvonasek.arcore3dscanner.ui.AbstractActivity;
 import com.lvonasek.arcore3dscanner.ui.CommonDialogs;
 import com.lvonasek.arcore3dscanner.ui.Service;
@@ -183,7 +182,7 @@ public class Main extends AbstractActivity implements View.OnClickListener,
       if (!isUnsavedScan(getTempPath()))
         deleteRecursive(getTempPath());
       getTempPath().mkdirs();
-      // the live dataset of app versions before step 4 (Documents/3D Live Scanner/dataset):
+      // the live dataset of app versions before step 4 (Documents/Parallax/dataset):
       // those versions deleted it when the next scan started too
       if (getLegacyTempPath().exists() && !getLegacyTempPath().equals(getTempPath()))
         deleteRecursive(getLegacyTempPath());
@@ -205,7 +204,7 @@ public class Main extends AbstractActivity implements View.OnClickListener,
     }
     int texture_res = 2048;
 
-    //the model must end up in Documents/3D Live Scanner: check that it can be written
+    //the model must end up in Documents/Parallax: check that it can be written
     //there before scanning (the live dataset is in app-specific storage)
     if (!isDocumentsWritable()) {
       showAndroidBugDialog();
@@ -740,13 +739,11 @@ public class Main extends AbstractActivity implements View.OnClickListener,
         CharSequence[] items;
         if (isProVersion(this)) {
           items = new CharSequence[]{
-                  getString(R.string.sketchfab_dialog_title),
                   getString(R.string.screenshot),
                   getString(R.string.videoshot)
           };
         } else {
           items = new CharSequence[]{
-                  getString(R.string.sketchfab_dialog_title),
                   getString(R.string.screenshot)
           };
         }
@@ -756,29 +753,9 @@ public class Main extends AbstractActivity implements View.OnClickListener,
         dialog.setItems(items, (dialog1, which) -> {
           switch (which) {
             case 0:
-              mLayoutView.setVisibility(View.GONE);
-              mProgress.setVisibility(View.VISIBLE);
-              mEditorButton.setVisibility(View.GONE);
-              mThumbnailButton.setVisibility(View.GONE);
-              mIgnoreSaving = true;
-              new Thread(() -> {
-                File folder = new File(mOpenedFile).getParentFile();
-                if ((folder == null) || (folder.getAbsolutePath().length() <= getPath(false).length())) {
-                  folder = new File(getPath(false));
-                }
-                final String zip = Exporter.compressModel(folder);
-                runOnUiThread(() -> {
-                  Intent intent = new Intent(Main.this, OAuth.class);
-                  intent.putExtra(AbstractActivity.FILE_KEY, zip);
-                  startActivity(intent);
-                  finish();
-                });
-              }).start();
-              break;
-            case 1:
               captureScreenshot();
               break;
-            case 2:
+            case 1:
               mCameraRecordYaw = 0;
               mLayoutView.setVisibility(View.GONE);
               mProgress.setVisibility(View.VISIBLE);
@@ -962,7 +939,7 @@ public class Main extends AbstractActivity implements View.OnClickListener,
         AlertDialog.Builder dialog = new AlertDialog.Builder(Main.this);
         dialog.setTitle(R.string.app_name);
         dialog.setMessage(R.string.storage_bug);
-        dialog.setPositiveButton(R.string.resolve_manually, (dialog1, which) -> openURL(this, "https://lvonasek.github.io/androidbug.html"));
+        dialog.setPositiveButton(R.string.resolve_manually, (dialog1, which) -> openURL(this, "https://github.com/Zoryc/Parallax#troubleshooting"));
         dialog.setNegativeButton(android.R.string.cancel, null);
         Dialog d = dialog.create();
         d.getWindow().setBackgroundDrawable(getDrawable(R.drawable.background_dialog));

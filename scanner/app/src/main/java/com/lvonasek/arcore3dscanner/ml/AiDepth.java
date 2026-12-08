@@ -23,7 +23,7 @@ import java.security.MessageDigest;
  * Model files (ModelInfo.DEFAULT.file):
  *  - downloaded by the app (ModelDownloader): getFilesDir()/ml/, checked against the SHA-256;
  *  - placed by hand for testing: getExternalFilesDir(null)/ml/, i.e.
- *    adb push model.tflite /sdcard/Android/data/com.lvonasek.arcore3dscanner/files/ml/
+ *    adb push model.tflite /sdcard/Android/data/io.github.zoryc.parallax/files/ml/
  */
 public final class AiDepth {
 

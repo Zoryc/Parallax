@@ -176,11 +176,6 @@ public class FileManager extends AbstractActivity implements View.OnClickListene
         startActivity(new Intent(this, Main.class));
       } else if ((service == Service.SERVICE_POSTPROCESS) || (service == Service.SERVICE_PHOTOGRAMMETRY)) {
         finishScanning();
-      } else if (service == Service.SERVICE_SKETCHFAB) {
-        Intent intent = new Intent(Intent.ACTION_VIEW);
-        intent.setData(Uri.parse(Service.getLink(this)));
-        startActivity(intent);
-        Service.forceState(this, null, Service.SERVICE_NOT_RUNNING);
       }
     } else
       setupPermissions();
@@ -188,10 +183,10 @@ public class FileManager extends AbstractActivity implements View.OnClickListene
 
   public void refreshUI()
   {
-    String link = "https://lvonasek.github.io/policy-3dls.html";
+    String link = "https://github.com/Zoryc/Parallax#privacy";
     String info = getString(R.string.info).replaceAll("\n", "<br>");
     info = info.replaceAll("#BEGIN#", "<a href=" + link + ">").replaceAll("#END#", "</a>");
-    info = info.replaceAll("\"Models\"", "\"Documents\\\\3D Live Scanner\"");
+    info = info.replaceAll("\"Models\"", "\"Documents/Parallax\"");
 
     AlertDialog d;
     String policyKey = "KEY_POLICY_ACCEPTED";
@@ -236,15 +231,11 @@ public class FileManager extends AbstractActivity implements View.OnClickListene
     }
 
     long time = System.currentTimeMillis();
-    boolean migrate = hasFilesToMigrate(this);
-    if (migrate) {
-      Log.d(TAG, "Some files has to be migrated");
-    }
     mCancel.setVisibility(View.GONE);
     mCheckbox.setVisibility(View.GONE);
     mList.setVisibility(View.VISIBLE);
     mText.setOnClickListener(null);
-    mText.setText(migrate ? R.string.migrating_data : R.string.wait);
+    mText.setText(R.string.wait);
     mText.setVisibility(mAdapter.isEmpty() ? View.VISIBLE : View.GONE);
     new Thread(() -> {
 
@@ -257,7 +248,7 @@ public class FileManager extends AbstractActivity implements View.OnClickListene
                 getString(R.string.scan_not_saved), Toast.LENGTH_LONG).show());
       }
 
-      Exporter.makeStructure(getPath(migrate));
+      Exporter.makeStructure(getPath(false));
 
       //get list of files
       runOnUiThread(() -> {
@@ -344,7 +335,7 @@ public class FileManager extends AbstractActivity implements View.OnClickListene
             Manifest.permission.INTERNET
     };
     if (Build.VERSION.SDK_INT <= Build.VERSION_CODES.Q) {
-      // Android 8-10: writing to Documents/3D Live Scanner needs the storage
+      // Android 8-10: writing to Documents/Parallax needs the storage
       // permission, which was declared but never requested (saving failed there).
       permissions = new String[] {
               Manifest.permission.CAMERA,

@@ -8,7 +8,7 @@
     <uses-permission android:name="android.permission.INTERNET" />
     <!-- optional AI depth: is there a network before offering the model download (ml/ModelDownloader) -->
     <uses-permission android:name="android.permission.ACCESS_NETWORK_STATE" />
-    <!-- Shared storage (Documents/3D Live Scanner) needs these only up to Android 10;
+    <!-- Shared storage (Documents/Parallax) needs these only up to Android 10;
          from Android 11 the app reads and writes its own files there without them. -->
     <uses-permission android:name="android.permission.READ_EXTERNAL_STORAGE" android:maxSdkVersion="29" />
     <uses-permission android:name="android.permission.WRITE_EXTERNAL_STORAGE" android:maxSdkVersion="29" />
@@ -25,7 +25,8 @@
     </queries>
 
     <application
-        android:icon="@drawable/ic_launcher"
+        android:icon="@mipmap/ic_launcher"
+        android:roundIcon="@mipmap/ic_launcher_round"
         android:label="@string/app_name"
         android:theme="@android:style/Theme.Material.NoActionBar"
         android:allowBackup="false"
@@ -46,12 +47,6 @@
             <intent-filter>
                 <action android:name="android.intent.action.MAIN" />
                 <category android:name="android.intent.category.LAUNCHER" />
-            </intent-filter>
-            <intent-filter>
-                <action android:name="android.intent.action.VIEW"/>
-                <category android:name="android.intent.category.DEFAULT"/>
-                <category android:name="android.intent.category.BROWSABLE"/>
-                <data android:scheme="hwpps" android:host="com.lvonasek.arcore3dscanner"/>
             </intent-filter>
             <intent-filter>
                 <action android:name="android.intent.action.VIEW"/>
@@ -84,22 +79,11 @@
         </activity>
         <activity android:configChanges="orientation|screenSize" android:launchMode="singleTop" android:name="com.lvonasek.arcore3dscanner.main.Main"/>
         <activity android:configChanges="orientation|screenSize" android:launchMode="singleTop" android:name="com.lvonasek.arcore3dscanner.ui.Settings"/>
-        <activity android:configChanges="orientation|screenSize" android:launchMode="singleTop" android:name="com.lvonasek.arcore3dscanner.sketchfab.Uploader"/>
         <activity android:configChanges="orientation|screenSize" android:launchMode="singleTop" android:name="com.lvonasek.arcore3dscanner.ui.FileManager"/>
         <activity android:configChanges="orientation|screenSize" android:launchMode="singleTop" android:name="com.lvonasek.arcore3dscanner.ui.Uploader"/>
         <service android:name="com.lvonasek.arcore3dscanner.ui.Service"
             android:exported="false"
             android:foregroundServiceType="dataSync"/>
-
-        <activity android:configChanges="orientation|screenSize" android:launchMode="singleTop" android:name="com.lvonasek.arcore3dscanner.sketchfab.OAuth"
-            android:exported="true">
-            <intent-filter android:autoVerify="true">
-                <action android:name="android.intent.action.VIEW"/>
-                <category android:name="android.intent.category.DEFAULT"/>
-                <category android:name="android.intent.category.BROWSABLE"/>
-                <data android:scheme="https" android:host="lvonasek.github.io"/>
-            </intent-filter>
-        </activity>
 
         <activity
             android:name="com.lvonasek.arcore3dscanner.vr.CardboardActivity"

@@ -31,13 +31,8 @@
     <string name="show_normals">显示法线</string>
     <string name="photo_mode">照片模式</string>
 
-    <!-- Sketchfab uploader !-->
     <string name="description">描述:</string>
     <string name="model_name">型号名称:</string>
-    <string name="sketchfab_dialog_title">上载到Sketchfab</string>
-    <string name="sketchfab_pro">请注意，如果大小超过100 MB，则需要一个Sketchfab PRO帐户，否则上传可能会失败。</string>
-    <string name="sketchfab_upload_ready">模型已压缩，可以上传！</string>
-    <string name="sketchfab_uploading">将模型上传到Sketchfab…</string>
     <string name="tags">标签:</string>
     <string name="upload">上载</string>
     <string name="upload_size_is">要上传的总大小为</string>
@@ -175,7 +170,6 @@
     <string-array name="shares">
         <item>手机内置</item>
         <item>在线转换器</item>
-        <item>Sketchfab</item>
         <item>glTF binary (.glb)</item>
         <item>PLY binary (.ply)</item>
     </string-array>

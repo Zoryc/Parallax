@@ -1,5 +1,6 @@
 package com.lvonasek.arcore3dscanner.ui;
 
+import android.content.Intent;
 import android.graphics.Color;
 import android.os.Bundle;
 import android.preference.CheckBoxPreference;
@@ -50,6 +51,17 @@ public class Settings extends PreferenceActivity {
 
     //optional AI depth (step 5)
     AiDepthSettings.bind(this);
+
+    findPreference("pref_import_scans").setOnPreferenceClickListener(preference -> {
+      ScanImporter.pickFolder(this);
+      return true;
+    });
+  }
+
+  @Override
+  protected void onActivityResult(int requestCode, int resultCode, Intent data) {
+    super.onActivityResult(requestCode, resultCode, data);
+    ScanImporter.onActivityResult(this, requestCode, resultCode, data);
   }
 
   private void keepUpdated(ListPreference pref) {

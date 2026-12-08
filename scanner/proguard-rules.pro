@@ -34,12 +34,3 @@
 # --- Google VR SDK (sdk-base-1.190.0.aar, libgvr.so) -------------------------
 -keep class com.google.vr.** { *; }
 
-# --- Sketchfab upload: Retrofit 2.9 + Gson ------------------------------------
-# Retrofit 2.9's bundled rules predate R8 full mode (the AGP 9 default).
--keep,allowobfuscation,allowshrinking interface retrofit2.Call
--keep,allowobfuscation,allowshrinking class retrofit2.Response
--keep interface com.lvonasek.arcore3dscanner.sketchfab.Retrofit$APIInterface { *; }
--keepclassmembers class * {
-    @com.google.gson.annotations.SerializedName <fields>;
-}
--keep class com.lvonasek.arcore3dscanner.sketchfab.Retrofit$* { *; }

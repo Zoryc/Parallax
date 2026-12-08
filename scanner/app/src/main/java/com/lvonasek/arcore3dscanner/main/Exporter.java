@@ -60,7 +60,7 @@ public class Exporter
 
   /**
    * Moves a finished model (with its .mtl and textures) from the live dataset into
-   * Documents/3D Live Scanner as filename.obj (or .ply). Returns the saved model, or null
+   * Documents/Parallax as filename.obj (or .ply). Returns the saved model, or null
    * if any file could not be moved: then the files already moved are moved back, so the
    * model stays complete in its source folder and the caller must not delete that folder.
    *

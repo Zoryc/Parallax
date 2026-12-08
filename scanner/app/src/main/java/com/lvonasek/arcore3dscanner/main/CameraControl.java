@@ -409,7 +409,7 @@ public class CameraControl {
                 bitmap = createBitmapFromGLSurface(0, 0, w, h, gl);
                 if (bitmap != null) {
                     try {
-                        File file = new File(AbstractActivity.getTempPath(), "3DLiveScanner.png");
+                        File file = new File(AbstractActivity.getTempPath(), "Parallax.png");
                         FileOutputStream out = new FileOutputStream(file);
                         bitmap.compress(Bitmap.CompressFormat.PNG, 100, out);
                         Intent intent = new Intent(Intent.ACTION_SEND);

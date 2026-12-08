@@ -30,7 +30,6 @@ import com.lvonasek.arcore3dscanner.R;
 import com.lvonasek.arcore3dscanner.main.Exporter;
 import com.lvonasek.arcore3dscanner.main.JNI;
 import com.lvonasek.arcore3dscanner.main.Main;
-import com.lvonasek.arcore3dscanner.sketchfab.OAuth;
 import com.lvonasek.utils.GestureDetector;
 
 import java.io.File;
@@ -446,8 +445,8 @@ class FileAdapter extends BaseAdapter
       dialog.setTitle(R.string.share_via);
       dialog.setItems(R.array.shares, (dialog1, which) -> {
         mContext.showProgress();
-        if ((which == 3) || (which == 4)) {
-          exportModel(key, which == 3 ? Exporter.EXT_GLB : Exporter.EXT_PLY);
+        if ((which == 2) || (which == 3)) {
+          exportModel(key, which == 2 ? Exporter.EXT_GLB : Exporter.EXT_PLY);
           return;
         }
         new Thread(() -> {
@@ -468,11 +467,6 @@ class FileAdapter extends BaseAdapter
                 intent.putExtra(AbstractActivity.URL_KEY, "https://anyconv.com/mesh-converter/");
                 mContext.startActivity(intent);
                 break;
-              case 2: //sketchfab
-                intent = new Intent(mContext, OAuth.class);
-                intent.putExtra(AbstractActivity.FILE_KEY, zip);
-                mContext.startActivity(intent);
-                break;
             }
             mContext.refreshUI();
           });
@@ -486,7 +480,7 @@ class FileAdapter extends BaseAdapter
 
   /**
    * Writes the OBJ model `key` as glTF binary (.glb) or binary PLY next to it, in its
-   * folder in Documents/3D Live Scanner, then offers to share the file.
+   * folder in Documents/Parallax, then offers to share the file.
    */
   private void exportModel(String key, String extension) {
     new Thread(() -> {

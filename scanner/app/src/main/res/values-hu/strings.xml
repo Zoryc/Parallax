@@ -31,13 +31,8 @@
     <string name="show_normals">Normálok megjelenítése</string>
     <string name="photo_mode">Fotó üzemmód</string>
 
-    <!-- Sketchfab uploader !-->
     <string name="description">Leírás:</string>
     <string name="model_name">Modell név:</string>
-    <string name="sketchfab_dialog_title">Feltöltés a Sketchfabbe</string>
-    <string name="sketchfab_pro">Ne feledje, hogy 100 MB feletti mérethez Sketchfab PRO fiókra van szükség, különben a feltöltés sikertelen lehet.</string>
-    <string name="sketchfab_upload_ready">A modell tömörítve van és feltöltésre kész!</string>
-    <string name="sketchfab_uploading">A modell feltöltése a Sketchfab-ba…</string>
     <string name="tags">Címkék:</string>
     <string name="upload">Feltöltés</string>
     <string name="upload_size_is">A feltöltendő teljes méret</string>
@@ -175,7 +170,6 @@
     <string-array name="shares">
         <item>Android dialog</item>
         <item>Online konverter</item>
-        <item>Sketchfab</item>
         <item>glTF binary (.glb)</item>
         <item>PLY binary (.ply)</item>
     </string-array>

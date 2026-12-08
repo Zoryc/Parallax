@@ -31,13 +31,8 @@
     <string name="show_normals">Zobrazit normály</string>
     <string name="photo_mode">Režim fotografie</string>
 
-    <!-- Sketchfab uploader !-->
     <string name="description">Popis:</string>
     <string name="model_name">Jméno modelu:</string>
-    <string name="sketchfab_dialog_title">Nahrát do Sketchfabu</string>
-    <string name="sketchfab_pro">U velikosti nad 100 MB je vyžadován účet Sketchfab PRO, jinak může nahrávání selhat.</string>
-    <string name="sketchfab_upload_ready">Model je komprimovaný a připravený k nahrání!</string>
-    <string name="sketchfab_uploading">Nahrávání modelu do Sketchfabu…</string>
     <string name="tags">Tagy:</string>
     <string name="upload">Nahrát</string>
     <string name="upload_size_is">Celková velikost k nahrání je</string>
@@ -175,7 +170,6 @@
     <string-array name="shares">
         <item>Android dialog</item>
         <item>Online konvertor</item>
-        <item>Sketchfab</item>
         <item>glTF binary (.glb)</item>
         <item>PLY binary (.ply)</item>
     </string-array>

@@ -30,7 +30,6 @@ import java.io.File;
 import java.io.InputStreamReader;
 import java.util.ArrayList;
 import java.util.List;
-import java.util.concurrent.atomic.AtomicBoolean;
 
 public abstract class AbstractActivity extends Activity {
   protected static final String DELETE_POSTFIX = ".#$%";
@@ -38,8 +37,7 @@ public abstract class AbstractActivity extends Activity {
   protected static final String TEMP_DIRECTORY = "dataset";
   protected static final String URL_KEY = "URL2OPEN";
 
-  private static final String NEW_MODEL_DIRECTORY = "/3D Live Scanner/";
-  private static final String OLD_MODEL_DIRECTORY = "/Models/";
+  private static final String NEW_MODEL_DIRECTORY = "/Parallax/";
   private static final int PERMISSIONS_CODE = 1987;
   public static final String TAG = "arcore_app";
 
@@ -47,8 +45,6 @@ public abstract class AbstractActivity extends Activity {
   protected Runnable onPermissionFail = null;
   protected Runnable onPermissionSuccess = null;
   private static final ArrayList<File> toDelete = new ArrayList<>();
-  private static final AtomicBoolean migrationActive = new AtomicBoolean(false);
-  private static final AtomicBoolean restartApp = new AtomicBoolean(false);
   /** Application context, for the app-specific dataset directory (see getTempPath). */
   private static Context sAppContext;
   private static String sDatasetMode;
@@ -322,9 +318,12 @@ public abstract class AbstractActivity extends Activity {
     return null;
   }
 
+  /**
+   * The scans folder, Documents/Parallax, created when missing. {@code migrate} is ignored:
+   * 3D Live Scanner moved its old "Models" folders here; Parallax is a separate app and leaves
+   * another app's folders alone (Settings > Import scans copies models in instead).
+   */
   public static String getPath(boolean migrate) {
-    String olddir = Environment.getExternalStorageDirectory().getPath() + OLD_MODEL_DIRECTORY;
-    String newdir = Environment.getExternalStoragePublicDirectory(Environment.DIRECTORY_DOCUMENTS).getPath() + OLD_MODEL_DIRECTORY;
     String dir = Environment.getExternalStoragePublicDirectory(Environment.DIRECTORY_DOCUMENTS).getPath() + NEW_MODEL_DIRECTORY;
 
     if (new File(dir).mkdir())
@@ -336,19 +335,6 @@ public abstract class AbstractActivity extends Activity {
       e.printStackTrace();
     }
 
-    if (migrate) {
-      synchronized (migrationActive) {
-        migrationActive.set(true);
-      }
-      migrate(olddir, dir);
-      migrate(newdir, dir);
-      synchronized (migrationActive) {
-        migrationActive.set(false);
-        if (restartApp.get()) {
-          System.exit(0);
-        }
-      }
-    }
     return dir;
   }
 
@@ -356,10 +342,10 @@ public abstract class AbstractActivity extends Activity {
    * The live scan dataset (per-frame JPEG, pose, point cloud, mesh preview and .tms
    * files, plus the model written when a scan is saved).
    *
-   * It lives in app-specific storage, not in Documents/3D Live Scanner: on Android 11+
+   * It lives in app-specific storage, not in Documents/Parallax: on Android 11+
    * every file created in shared storage goes through the FUSE daemon and cost about
    * 25 ms on the S20 FE, which limited the live fusion rate (docs/TESTING.md, step 4).
-   * Finished models are still moved to Documents/3D Live Scanner (Exporter.export,
+   * Finished models are still moved to Documents/Parallax (Exporter.export,
    * IO.move), so users find them where they always were.
    *
    * debug.scanner.dataset (read once per process) picks the location for measurements:
@@ -425,7 +411,7 @@ public abstract class AbstractActivity extends Activity {
    * Debug builds only: failures to force for recovery tests, from
    * setprop debug.scanner.fail texturize,move,documents (read once per process).
    * "texturize": native texturing fails; "move": IO.move fails after half of a copy;
-   * "documents": the write check of Documents/3D Live Scanner fails.
+   * "documents": the write check of Documents/Parallax fails.
    */
   public static synchronized String getDebugFailures() {
     if (sDebugFailures == null) {
@@ -442,7 +428,7 @@ public abstract class AbstractActivity extends Activity {
   }
 
   /**
-   * Whether new files can be written in Documents/3D Live Scanner. The live dataset is in
+   * Whether new files can be written in Documents/Parallax. The live dataset is in
    * app-specific storage, so the scan itself would work; but the model has to end up in
    * Documents, and a folder there created by another install is not writable (scoped
    * storage). Checked before a scan starts, as the old dataset location did implicitly.
@@ -548,7 +534,7 @@ public abstract class AbstractActivity extends Activity {
   }
 
   /**
-   * Moves a scan dataset (directory) to Documents/3D Live Scanner/<name>.dataset, without
+   * Moves a scan dataset (directory) to Documents/Parallax/<name>.dataset, without
    * the mesh previews (.bin, only needed while scanning). Null if the move failed (the
    * directory is then left complete).
    */
@@ -567,53 +553,4 @@ public abstract class AbstractActivity extends Activity {
     return null;
   }
 
-  public static boolean hasFilesToMigrate(Context context) {
-    String key = "MIGRATION_DONE";
-    SharedPreferences pref = PreferenceManager.getDefaultSharedPreferences(context);
-    if (pref.getBoolean(key, false)) {
-      return false;
-    }
-    SharedPreferences.Editor e = pref.edit();
-    e.putBoolean(key, true);
-    e.commit();
-
-    String olddir = Environment.getExternalStorageDirectory().getPath() + OLD_MODEL_DIRECTORY;
-    String newdir = Environment.getExternalStoragePublicDirectory(Environment.DIRECTORY_DOCUMENTS).getPath() + OLD_MODEL_DIRECTORY;
-    if (new File(olddir).exists()) {
-      File[] files = new File(olddir).listFiles();
-      if ((files != null) && (files.length > 0)) {
-        return true;
-      }
-    }
-    if (new File(newdir).exists()) {
-      File[] files = new File(newdir).listFiles();
-      if ((files != null) && (files.length > 0)) {
-        return true;
-      }
-    }
-    return false;
-  }
-
-  private static void migrate(String olddir, String newdir) {
-    Log.d(TAG, "Migrating " + olddir + " into " + newdir);
-    if (new File(olddir).exists()) {
-      boolean ok = true;
-      File[] files = new File(olddir).listFiles();
-      if (files != null) {
-        for (File file : files) {
-          if (file.renameTo(new File(newdir, file.getName()))) {
-            Log.d(TAG, file.getName() + " migrated");
-          } else {
-            Log.d(TAG, "Unable to migrate " + file.getName());
-            ok = false;
-          }
-        }
-      }
-      if (ok) {
-        if (new File(olddir).delete()) {
-          Log.d(TAG, "Directory " + olddir + " deleted");
-        }
-      }
-    }
-  }
 }

@@ -31,13 +31,8 @@
     <string name="show_normals">Afișați normalele</string>
     <string name="photo_mode">Modul foto</string>
 
-    <!-- Sketchfab uploader !-->
     <string name="description">Descriere:</string>
     <string name="model_name">Numele modelului:</string>
-    <string name="sketchfab_dialog_title">Încărcați în Sketchfab</string>
-    <string name="sketchfab_pro">Rețineți că pentru dimensiuni de peste 100 MB este necesar un cont Sketchfab PRO, altfel încărcarea poate eșua.</string>
-    <string name="sketchfab_upload_ready">Modelul este comprimat și gata de încărcare!</string>
-    <string name="sketchfab_uploading">Încărcarea modelului în Sketchfab…</string>
     <string name="tags">Etichete:</string>
     <string name="upload">Încărcare</string>
     <string name="upload_size_is">Dimensiunea totală de încărcat este</string>
@@ -175,7 +170,6 @@
     <string-array name="shares">
         <item>Android dialog</item>
         <item>Convertor online</item>
-        <item>Sketchfab</item>
         <item>glTF binary (.glb)</item>
         <item>PLY binary (.ply)</item>
     </string-array>
