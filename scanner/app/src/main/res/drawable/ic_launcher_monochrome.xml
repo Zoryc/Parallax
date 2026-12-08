@@ -1,0 +1,38 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Parallax themed icon (Android 13+): branding/parallax/concept-02-facet/monochrome.svg. Only the alpha is used. -->
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="108dp"
+    android:height="108dp"
+    android:viewportWidth="108"
+    android:viewportHeight="108">
+    <path
+        android:fillColor="#000000"
+        android:pathData="M64.83,47.75 L43.17,47.75 L54,66.5 Z" />
+    <path
+        android:fillColor="#000000"
+        android:pathData="M64.83,44.75 L43.17,44.75 L54,26 Z" />
+    <path
+        android:fillColor="#000000"
+        android:pathData="M40.58,49.25 L51.4,68 L29.75,68 Z" />
+    <path
+        android:fillColor="#000000"
+        android:pathData="M56.6,68 L67.42,49.25 L78.25,68 Z" />
+    <path
+        android:fillColor="#000000"
+        android:pathData="M67.97,44.2 L58.1,27.1 L77.85,38.5 Z" />
+    <path
+        android:fillColor="#000000"
+        android:pathData="M69.47,46.8 L79.35,41.1 L79.35,63.9 Z" />
+    <path
+        android:fillColor="#000000"
+        android:pathData="M40.03,44.2 L30.15,38.5 L49.9,27.1 Z" />
+    <path
+        android:fillColor="#000000"
+        android:pathData="M38.53,46.8 L28.65,63.9 L28.65,41.1 Z" />
+    <path
+        android:fillColor="#000000"
+        android:pathData="M52.5,71 L52.5,82.4 L32.75,71 Z" />
+    <path
+        android:fillColor="#000000"
+        android:pathData="M55.5,71 L75.25,71 L55.5,82.4 Z" />
+</vector>
