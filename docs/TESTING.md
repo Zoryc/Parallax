@@ -779,3 +779,27 @@ noted in step 5), 5.5 m² is new. Checks 1 and 2 are separate scans with differe
 
 No crash, ANR or app native error other than the forced one. At the end AI depth is switched off
 (`pref_ai_depth=false`, read back with the debug build) and release `714fe78` is installed.
+
+#### Review fixes 2: interrupted save, retest 2026-12-07 22:39-22:44 (S20 FE)
+
+Commits `99f8ea8` (an interrupted save resumes: already-moved resources kept, the `.mtl` read from
+Documents, the keep-dataset flag and the target name kept until `Service.reset`, Back ignored while
+saving, `.replaced` leftovers recovered at list refresh), `0b1bda0` (late Back skips the AI model;
+Poisson `.ply` leftovers deleted), `2ba663e` (`HasPointCloud` needs the 4-byte header), `c707c3b`
+(`debug.scanner.fail killexport`). Build: debug + release, 16 KB 11/11 per APK, lint 0 errors / 221
+warnings. JVM check of `Exporter.export` / `recoverBackups`: 8 cases pass (interrupted export with the
+`.mtl` and one texture already moved; partial `.obj` of the same name; backup restore/remove).
+
+Phone: the replay bench's debug build (branch `claude/replay-bench-25860a` at `699b609`, which contains
+these commits) replayed `desk.mp4` unattended; the bench's run state was removed when the playback
+ended, so the save went the normal way into Documents. Evidence in
+`scans/20261206_merged45/retest_killexport/`.
+
+| run | forced with | result |
+|---|---|---|
+| A | `killexport` | killed after `.mtl` + 2 textures; Android restarted the app, the prop still set: the resumed save kept those 3 ("already saved (interrupted export)"), moved the other 2 textures and the `.obj`, killed again; third start: "was saved before the app was stopped; finishing the rest". `20261207_224150.obj` + `.mtl` + `.mtl.png` + all 4 textures in Documents, opened (116,205 vertices; 38,735 triangles, 4 textures 2048² readable) |
+| B | `texturize killexport` | texturing failed; killed after `model.mtl`, then after the `.obj`; third start finished the rest: untextured `20261207_224339.obj` opened (110,250 vertices) and the scan kept as `20261207_224339.dataset` (167 frames) - the keep-dataset flag and the name survived two kills |
+
+Back during the move was not forced on the phone (the move takes under a second); `FileManager` shows
+"Saving the model…" instead of exiting while `sSaving` is set. Afterwards: prop cleared, AI depth off,
+no bench state left.
