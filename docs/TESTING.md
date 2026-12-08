@@ -734,3 +734,47 @@ write permission to rename one or more files"), so "Capture a dataset" did not s
 and the working folder was never cleared; it worked after the zip was moved out
 (`Documents/3D Live Scanner/upload_20261204.scan.zip`). Step 4's move of the dataset to
 app-specific storage avoids it.
+
+### Steps 4 + 5 merged (branch `claude/merge-4-5-2a6021`)
+
+Merge `7efd26b` (resolutions in its message), then `ac306ed` (the AI rebuild reads the dataset like
+step 4's Undo: `ReadFrameInfo`, per-frame calibration, frames without pose skipped), `4d31920` (a frame
+without `.pcl` gives an empty cloud, reported, left out of Undo and the AI rebuild), `c4b97b1` (the
+progress event under a lock), `0474eae` + `714fe78` (Exporter: an overwritten model is set aside and
+restored if the save fails). Build: debug and release, 16 KB check 11/11 per APK, `lintDebug` 0 errors /
+221 warnings. The Exporter overwrite paths were checked on the JVM with stubs (failing and succeeding
+overwrite of an `.obj` with textures, a `.ply`, an untextured model with the same `model.mtl`, and an
+old model folder).
+
+#### Phone test, 2026-12-06 20:11 - 2026-12-07 21:14 (S20 FE, evidence in `scans/20261206_merged45/`)
+
+Release `0474eae` for check 1, release `714fe78` for checks 2, 3, 5, 6, 7, debug `714fe78` for
+check 4 (the two builds differ only in `Exporter.java`). The AI model was put at the download location
+`getFilesDir()/ml/` (SHA-256 `63fcd214...`), as the app's data had been cleared at 20:01 (see check 6).
+
+| check | result |
+|---|---|
+| 1. live desk scan, AI depth off (`logcat_check1_ai_off.txt`) | 48 s moving: new depth 5.7/s, fused 4.3/s, **share 82 %** (step 4: 84 %), job median 46 ms; fps median 29.7, p10 27.3, 91 % of seconds >= 27 (step 4: 29.2 / 27.1 / 91 %); threads 89-92 flat (8 `3dr-worker`); no `3DScanAI` or LiteRT line. Fewer new depth frames than step 4's run (7.7/s) because the scan paused for about 8 s |
+| 2. desk scan saved with AI depth on (`logcat_check2_ai_on.txt`) | live: new 7.7/s, fused 6.8/s, share 80 %, 29.2 fps; AI step: `LITERT_CL` (709/709 nodes), model from `files/ml/`, 146 frames, 105 fitted, **103 ms median inference** (101-142), 28.6 s; texturing 30 s, OK; live dataset empty afterwards (no `model_ai.*`) |
+| 3. Back during the AI step (`logcat_check3_back.txt`) | "AI depth skipped" toast, "cancelled at frame 11", the ARCore-only `model.obj` textured (140 of 145 frames) and saved: 30,365 triangles, 1 component |
+| 4. debug, `debug.scanner.fail texturize`, AI on (`logcat_check4_texturize_fail.txt`) | AI step ran (84 frames, 125 ms/frame), then `ERROR debug.scanner.fail texturize`: untextured ARCore-only model `20261207_211209.obj` saved and opened (88,440 vertices), scan kept as `20261207_211209.dataset` (no `model_ai.*` in it), failure toasts; property cleared afterwards |
+| 5. "Export as 3D model" on a new `.dataset` (`logcat_check5_dataset.txt`) | AI on: 193 frames, 154 fitted, 109 ms/frame, `LITERT_CL`, 50.3 s, textured; then AI off on the same dataset, textured; no `model_ai.*` left in the dataset folder |
+| 6. old models | models saved after 20:01 open (`20261206_201518`, 90,765 vertices); models from before 20:01 (`170946`, `185213`, `20261204_011117`) load 0 vertices and show the "Android bug" dialog. Cause: the app's data was cleared in Settings → App info at 20:01:28 (`ActivityManager: ... clearApplicationUserData`, before this test touched the phone); afterwards scoped storage no longer lists the app's older `.obj`/`.mtl` files to it (the "other install" limit listed under step 4). Not caused by the merge; not verifiable as asked on this phone |
+| 7. Share → `.glb` / `.ply` (`check7_export/`) | `20261206_201518.glb` (30,255 triangles, 4 materials, 4 PNG 2048², 11.4 MB) and `.ply` (16,241 vertices) written next to the model; `tools/check_export.py`: all checks pass, counts and bbox equal to the OBJ |
+
+AI off vs on on the same dataset (check 5, `mesh_stats_check5_off_on.txt`, `compare_check5_off_on.txt`):
+
+| | AI off `203248` | AI on `203132` |
+|---|---|---|
+| triangles | 33,676 | 41,701 (+24 %) |
+| area | 18.9 m² | 23.8 m² (+26 %) |
+| components (largest share) | 3 (96.7 %) | 7 (86.3 %) |
+| open-edge share | 4.3 % | 5.4 % |
+| texture `lap_var` | 423 | 469 |
+
+12.9 m² of the AI model lies within 1 cm of the AI-off model, 5.3 m² 1-5 cm from it (the offset band
+noted in step 5), 5.5 m² is new. Checks 1 and 2 are separate scans with different ARCore origins, so
+`compare_meshes.py` does not apply to them (`mesh_stats_check1_check2.txt` only).
+
+No crash, ANR or app native error other than the forced one. At the end AI depth is switched off
+(`pref_ai_depth=false`, read back with the debug build) and release `714fe78` is installed.
