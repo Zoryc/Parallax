@@ -270,6 +270,7 @@ public class Main extends AbstractActivity implements View.OnClickListener,
                   File toTexture = ai != null ? ai : i;
                   boolean textured = JNI.texturize(toTexture.getAbsolutePath().getBytes(), o.getAbsolutePath().getBytes(), poiss, analy);
                   AiDepth.removeIntermediate(ai); // untextured model_ai.obj/.mtl in the dataset folder
+                  AiDepth.removePoissonIntermediate(i); // not part of a kept or exported dataset
                   if (textured) {
                     Service.finish(o.getAbsolutePath());
                   } else if (mToPostprocess == null) {
