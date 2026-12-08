@@ -342,7 +342,7 @@ class FileAdapter extends BaseAdapter
 
       ArrayList<String> folders = new ArrayList<>();
       for (String s : files) {
-        if (s.contains(AbstractActivity.DELETE_POSTFIX)) {
+        if (s.contains(AbstractActivity.DELETE_POSTFIX) || Exporter.isBackup(s)) {
           continue;
         }
         File f = new File(getPath(), s);
@@ -357,7 +357,7 @@ class FileAdapter extends BaseAdapter
 
       ArrayList<String> data = new ArrayList<>();
       for (String s : files) {
-        if (s.contains(AbstractActivity.DELETE_POSTFIX)) {
+        if (s.contains(AbstractActivity.DELETE_POSTFIX) || Exporter.isBackup(s)) {
           continue;
         }
         if (Exporter.isFolder(s)) {

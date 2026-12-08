@@ -57,6 +57,8 @@ public class FileManager extends AbstractActivity implements View.OnClickListene
   private View mShare;
   private static boolean allowedToAskForPermissions = true;
   private static boolean sArCoreMessageShown = false;
+  // finishScanning is moving the scan into Documents (Back must not exit then)
+  private static volatile boolean sSaving = false;
   private boolean mArCoreInstallRequested = false;
   private static final int NOTIFICATION_PERMISSION_CODE = 1988;
 
@@ -105,6 +107,11 @@ public class FileManager extends AbstractActivity implements View.OnClickListene
   {
     if (AiDepth.cancelIfRunning(this))
       return; // optional AI depth (step 5): skip it, the post-processing goes on without it
+    if (sSaving) {
+      //the model is being moved into Documents: exiting now would leave it half-saved
+      Toast.makeText(this, R.string.saving, Toast.LENGTH_SHORT).show();
+      return;
+    }
     if (mProgress.getVisibility() == View.VISIBLE) {
       System.exit(0);
     } else if (mAdapter.hasParent()) {
@@ -257,6 +264,7 @@ public class FileManager extends AbstractActivity implements View.OnClickListene
                 getString(R.string.scan_not_saved), Toast.LENGTH_LONG).show());
       }
 
+      Exporter.recoverBackups(new File(getPath(migrate)));
       Exporter.makeStructure(getPath(migrate));
 
       //get list of files
@@ -557,50 +565,72 @@ public class FileManager extends AbstractActivity implements View.OnClickListene
   {
     mCancel.setVisibility(View.GONE);
     showProgress();
-    Date date = new Date() ;
-    SimpleDateFormat dateFormat = new SimpleDateFormat("yyyyMMdd_HHmmss", Locale.US);
-    final String filename = dateFormat.format(date);
+    //a save that was interrupted (process killed) goes on under the name it started with
+    String previous = Service.getSavingAs(this);
+    final String filename = !previous.isEmpty() ? previous :
+            new SimpleDateFormat("yyyyMMdd_HHmmss", Locale.US).format(new Date());
+    Service.setSavingAs(this, filename);
     String text = getString(R.string.data_saved) + " " + filename;
     Toast.makeText(this, text, Toast.LENGTH_LONG).show();
 
+    sSaving = true;
     new Thread(() -> {
-      File file = new File(Service.getLink(FileManager.this));
-      boolean keepDataset = Service.takeKeepDataset(FileManager.this);
-      boolean later = isPostProcessLaterOn(FileManager.this);
-      File temp = new File(file.getParent());
-      File file2save = Exporter.export(file, filename);
-
-      if (file2save == null) {
-        //nothing was deleted: keep the scan where the next scan does not remove it, and
-        //save it again the next time the list opens (refreshUI); a dataset that is
-        //already in Documents (post-process later) needs nothing
-        if (!later)
-          keepUnsavedScan(temp, (keepDataset ? "modeldataset:" : "model:") + file.getName());
-        Service.reset(FileManager.this);
-        runOnUiThread(() -> {
-          Toast.makeText(this, R.string.scan_not_saved, Toast.LENGTH_LONG).show();
-          refreshUI();
-        });
-        return;
+      try {
+        saveScan(filename);
+      } finally {
+        sSaving = false;
       }
-
-      //remove temp dir, or keep it as a dataset when texturing failed
-      if (!later) {
-        if (!keepDataset)
-          deleteRecursive(temp);
-        else if (saveDataset(temp, filename) == null)
-          keepUnsavedScan(temp, "dataset:" + filename);
-      }
-      if (keepDataset)
-        runOnUiThread(() -> Toast.makeText(this, R.string.texturing_failed, Toast.LENGTH_LONG).show());
-
-      //finish
-      Service.reset(FileManager.this);
-      Intent intent = new Intent(FileManager.this, Main.class);
-      intent.putExtra(FILE_KEY, file2save.getAbsolutePath());
-      showProgress();
-      startActivity(intent);
     }).start();
+  }
+
+  /** finishScanning's work (off the UI thread). Runs again on the next start if the process
+   *  was killed during it: the scan's state (link, keep-dataset flag) is cleared at the end,
+   *  and Exporter.export resumes a model that was partly moved. */
+  private void saveScan(String filename)
+  {
+    File file = new File(Service.getLink(FileManager.this));
+    boolean keepDataset = Service.isKeepDataset(FileManager.this);
+    boolean later = isPostProcessLaterOn(FileManager.this);
+    File temp = new File(file.getParent());
+    //the model file is moved last: if it is gone from the scan folder and in Documents under
+    //this name, an interrupted earlier run saved it and only the dataset part is left to do
+    String ext = file.getName().endsWith(Exporter.EXT_PLY) ? Exporter.EXT_PLY : Exporter.EXT_OBJ;
+    File saved = new File(getPath(false), filename + ext);
+    boolean alreadySaved = !file.exists() && saved.isFile();
+    File file2save = alreadySaved ? saved : Exporter.export(file, filename);
+
+    if (file2save == null) {
+      //nothing was deleted: keep the scan where the next scan does not remove it, and
+      //save it again the next time the list opens (refreshUI); a dataset that is
+      //already in Documents (post-process later) needs nothing
+      if (!later)
+        keepUnsavedScan(temp, (keepDataset ? "modeldataset:" : "model:") + file.getName());
+      Service.reset(FileManager.this);
+      runOnUiThread(() -> {
+        Toast.makeText(this, R.string.scan_not_saved, Toast.LENGTH_LONG).show();
+        refreshUI();
+      });
+      return;
+    }
+    if (alreadySaved)
+      Log.w(TAG, file + " was saved before the app was stopped; finishing the rest");
+
+    //remove temp dir, or keep it as a dataset when texturing failed
+    if (!later) {
+      if (!keepDataset)
+        deleteRecursive(temp);
+      else if (saveDataset(temp, filename) == null)
+        keepUnsavedScan(temp, "dataset:" + filename);
+    }
+    if (keepDataset)
+      runOnUiThread(() -> Toast.makeText(this, R.string.texturing_failed, Toast.LENGTH_LONG).show());
+
+    //finish
+    Service.reset(FileManager.this);
+    Intent intent = new Intent(FileManager.this, Main.class);
+    intent.putExtra(FILE_KEY, file2save.getAbsolutePath());
+    runOnUiThread(this::showProgress);
+    startActivity(intent);
   }
 
   public void setColumns(int count) {
