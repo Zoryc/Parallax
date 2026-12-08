@@ -431,6 +431,7 @@ public abstract class AbstractActivity extends Activity {
     if (sDebugFailures == null) {
       sDebugFailures = BuildConfig.DEBUG ? getSystemProperty("debug.scanner.fail") : "";
       IO.failMovesForTest = sDebugFailures.contains("move");
+      Exporter.killDuringExportForTest = sDebugFailures.contains("killexport");
       if (!sDebugFailures.isEmpty())
         Log.w(TAG, "debug.scanner.fail: " + sDebugFailures);
     }

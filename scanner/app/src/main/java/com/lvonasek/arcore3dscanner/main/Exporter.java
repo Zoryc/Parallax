@@ -138,6 +138,10 @@ public class Exporter
       if (IO.move(m[0], m[1])) {
         Log.d(AbstractActivity.TAG, "File " + m[1] + " saved");
         done.add(m);
+        if (killDuringExportForTest && (done.size() == Math.max(1, moves.size() / 2))) {
+          Log.e(AbstractActivity.TAG, "debug.scanner.fail killexport: killing the process after " + done.size() + " of " + moves.size() + " files");
+          android.os.Process.killProcess(android.os.Process.myPid());
+        }
         continue;
       }
       Log.e(AbstractActivity.TAG, "Saving " + m[1] + " failed, moving the model back");
@@ -169,6 +173,10 @@ public class Exporter
 
     return file2save;
   }
+
+  /** Set by the app in debug builds (debug.scanner.fail contains "killexport"): export() kills
+   *  the process after half of the model's files are moved, to test the resumed export. */
+  public static volatile boolean killDuringExportForTest = false;
 
   /** Suffix of an old model file set aside while a model of the same name is saved. */
   private static final String BACKUP_POSTFIX = ".replaced";
