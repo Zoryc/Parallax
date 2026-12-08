@@ -7,6 +7,7 @@
 #include <cstring>
 #include <memory>
 #include <sstream>
+#include <sys/stat.h>
 #ifdef ANDROID
 #include <sys/system_properties.h>
 #include "thread/worker.h"
@@ -251,11 +252,10 @@ namespace oc {
 
     bool Dataset::HasPointCloud(int index) {
         Flush();
-        FILE* file = fopen(GetFileName(index, ".pcl").c_str(), "rb");
-        if (!file)
-            return false;
-        fclose(file);
-        return true;
+        //at least the point count: a process killed while writing leaves an empty file
+        struct stat info;
+        return (stat(GetFileName(index, ".pcl").c_str(), &info) == 0) &&
+               (info.st_size >= (off_t)sizeof(uint32_t));
     }
 
     Tango3DR_PointCloud Dataset::ReadPointCloud(int index) {
