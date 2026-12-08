@@ -10,11 +10,11 @@ package com.lvonasek.arcore3dscanner.ml;
 public final class ModelInfo {
 
   /**
-   * Base URL of the GitHub Release that hosts the model files. PLACEHOLDER: the repository is not
-   * published yet. Replace OWNER/REPO and the tag when the model is uploaded as a release asset;
-   * the file name and SHA-256 below must match the uploaded file.
+   * Base URL of the GitHub Release that hosts the model files (tag models-v1, see
+   * docs/RELEASING.md). Assets there are never replaced: the file name and SHA-256 below must
+   * match the uploaded file. A new model gets a new tag.
    */
-  public static final String RELEASE_URL = "https://github.com/OWNER/REPO/releases/download/ai-depth-model-1/";
+  public static final String RELEASE_URL = "https://github.com/Zoryc/Parallax/releases/download/models-v1/";
 
   /** How the native code interprets the output (common/ml/depth_model.h DepthKind). */
   public static final int KIND_DISPARITY = 0, KIND_DEPTH = 1, KIND_METRIC_PROMPT = 2;

@@ -4,7 +4,7 @@ The scanner can optionally rebuild a saved scan with on-device AI depth filling 
 camera-only depth ("Enhance with AI depth", settings → Indoor/outdoor scanning → Scanning
 postprocess → AI depth; off by default). This folder holds everything needed to make and check the
 model file. **Model weights are never committed**: the app downloads the file from the project's
-GitHub release (`ModelInfo.RELEASE_URL`, a placeholder until the repository is published) or takes
+GitHub release (`ModelInfo.RELEASE_URL`, tag `models-v1`, see docs/RELEASING.md) or takes
 one placed by hand (see "Installing a model by hand").
 
 | File | What |

@@ -670,8 +670,8 @@ The ARCore-only model stays the input; if the AI step fails or Back is pressed d
 ARCore-only model is textured. Logcat: `adb logcat -s 3DScanAI` (per frame: inference ms, fit
 scale/shift, samples/inliers, median error, AI points and why cells were skipped).
 
-Model file: downloaded from the GitHub release (`ModelInfo.RELEASE_URL`, **a placeholder** until the
-repository is published; SHA-256 checked) into `getFilesDir()/ml/`, or placed by hand:
+Model file: downloaded from the GitHub release (`ModelInfo.RELEASE_URL`,
+`https://github.com/Zoryc/Parallax/releases/download/models-v1/`; SHA-256 checked) into `getFilesDir()/ml/`, or placed by hand:
 
 ```powershell
 & $adb -s <serial> push da2s_518x294_fp32.tflite /sdcard/Android/data/io.github.zoryc.parallax/files/ml/
