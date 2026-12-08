@@ -1,4 +1,8 @@
-# Building and testing 3DLiveScanner (Windows)
+# Building and testing Parallax (Windows)
+
+> **Since the rename to Parallax** the app ID is `io.github.zoryc.parallax` and new scans go to
+> `Documents/Parallax`. The results recorded below for steps 1-5 were taken before the rename, with
+> `com.lvonasek.arcore3dscanner` and `Documents/3D Live Scanner`; the commands use the new ID.
 
 Toolchain (since the step 1 "foundation" work): AGP 9.5.3, Gradle 9.9.3 (wrapper, checksum-pinned),
 JDK 17, NDK r28c `28.2.13676358` (pinned), compileSdk/targetSdk 35, minSdk 26, ARCore SDK 1.57.0.
@@ -78,7 +82,7 @@ publishing. `-PrequireReleaseKey=true` makes a missing key an error (the CI rele
 Keep the release key forever and back it up offline: sideloaded users can only update when the
 signature matches. No key exists in this repo.
 
-### CI draft (`.github/workflows/build.yml`, never run: nothing has been pushed)
+### CI (`.github/workflows/build.yml`)
 
 - **build** (push, PR): `assembleDebug lintDebug`, `check_16kb.py`, `zipalign -c -P 16`; uploads the
   debug APK and the lint report as artifacts. No secrets.
@@ -86,9 +90,9 @@ signature matches. No key exists in this repo.
   keystore from secret `SCANNER_KEYSTORE_BASE64` and passes `SCANNER_KEYSTORE_PASSWORD`,
   `SCANNER_KEY_ALIAS`, `SCANNER_KEY_PASSWORD`; `assembleRelease -PrequireReleaseKey=true`; checks 16 KB,
   zipalign and `apksigner verify` (fails if debug-signed); `gh release create` with
-  `3DLiveScanner-vX.Y.Z.apk` and `SHA256SUMS`, and the signing-certificate SHA-256 in the notes.
+  `Parallax-vX.Y.Z.apk` and `SHA256SUMS`, and the signing-certificate SHA-256 in the notes.
 
-To enable it: create the four repository secrets above (base64 of the keystore:
+Step-by-step instructions: [RELEASING.md](RELEASING.md). In short: create the four repository secrets above (base64 of the keystore:
 `[Convert]::ToBase64String([IO.File]::ReadAllBytes('release.jks'))`), push, then push a tag `v1.0.0`.
 
 ## Testing on a real phone
@@ -98,7 +102,7 @@ The emulator cannot test scanning (see below), so a real ARM phone is the test d
 ```powershell
 $adb = "$env:LOCALAPPDATA\Android\Sdk\platform-tools\adb.exe"
 & $adb -s <serial> install -r scanner\app\build\outputs\apk\debug\app-debug.apk
-& $adb -s <serial> shell am start -n com.lvonasek.arcore3dscanner/.ui.Initializator
+& $adb -s <serial> shell am start -n io.github.zoryc.parallax/.ui.Initializator
 ```
 
 An APK signed with a different key (for example the original GitHub release, or one built on another
@@ -288,7 +292,7 @@ GitHub and to the supported-devices list. Cases to test on the emulator:
 
 `run.ps1` reinstalls ARCore when it is missing, so for the "missing" case uninstall it *after*
 `run.ps1` has installed the app, then relaunch with
-`adb -s <emulator> shell am start -n com.lvonasek.arcore3dscanner/.ui.Initializator`.
+`adb -s <emulator> shell am start -n io.github.zoryc.parallax/.ui.Initializator`.
 
 ## Using the virtual scene
 
@@ -670,7 +674,7 @@ Model file: downloaded from the GitHub release (`ModelInfo.RELEASE_URL`, **a pla
 repository is published; SHA-256 checked) into `getFilesDir()/ml/`, or placed by hand:
 
 ```powershell
-& $adb -s <serial> push da2s_518x294_fp32.tflite /sdcard/Android/data/com.lvonasek.arcore3dscanner/files/ml/
+& $adb -s <serial> push da2s_518x294_fp32.tflite /sdcard/Android/data/io.github.zoryc.parallax/files/ml/
 ```
 
 To compare AI off and on, process the same dataset twice: start a scan with "Capture a dataset", then

@@ -1,18 +1,17 @@
-# DRAFT: not run yet. It has never been pushed and no secrets are set.
+# Parallax CI. Instructions for the signing key and secrets: docs/RELEASING.md.
 #
-# build:   every push / pull request -> debug APK + 16 KB check, uploaded as an artifact.
+# build:   every push / pull request -> debug APK, lint and 16 KB check; the debug APK and the
+#          lint report are uploaded as artifacts. No secrets.
 # release: tags v<major>.<minor>.<patch> -> release APK signed with the project key from
 #          repository secrets, checked, and attached to a GitHub Release with SHA256SUMS.
 #
 # Repository secrets used by the release job (Settings > Secrets and variables > Actions):
-#   SCANNER_KEYSTORE_BASE64    the release keystore (.jks), base64-encoded:
-#                                base64 -w0 release.jks          (Linux)
-#                                [Convert]::ToBase64String([IO.File]::ReadAllBytes('release.jks'))  (PowerShell)
+#   SCANNER_KEYSTORE_BASE64    the release keystore (.jks), base64-encoded
 #   SCANNER_KEYSTORE_PASSWORD  keystore password
 #   SCANNER_KEY_ALIAS          key alias inside the keystore
 #   SCANNER_KEY_PASSWORD       key password
 # Never change the key once APKs are published: sideloaded users can only update when the
-# signature matches. Keep an offline backup of the keystore. See docs/TESTING.md.
+# signature matches. Keep an offline backup of the keystore.
 name: Build APK
 
 on:
@@ -72,7 +71,7 @@ jobs:
 
       - uses: actions/upload-artifact@v4
         with:
-          name: 3dscanner-debug-apk
+          name: parallax-debug-apk
           path: scanner/app/build/outputs/apk/debug/*.apk
           if-no-files-found: error
 
@@ -150,10 +149,10 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: |
           OUT="$RUNNER_TEMP/out"; mkdir -p "$OUT"
-          NAME="3DLiveScanner-${GITHUB_REF_NAME}.apk"
+          NAME="Parallax-${GITHUB_REF_NAME}.apk"
           cp app/build/outputs/apk/release/app-release.apk "$OUT/$NAME"
           (cd "$OUT" && sha256sum "$NAME" > SHA256SUMS)
           CERT=$(grep -m1 "certificate SHA-256 digest" "$RUNNER_TEMP/certs.txt" | sed 's/.*: //')
           gh release create "$GITHUB_REF_NAME" "$OUT/$NAME" "$OUT/SHA256SUMS" \
-            --repo "$GITHUB_REPOSITORY" --title "$GITHUB_REF_NAME" --generate-notes \
+            --repo "$GITHUB_REPOSITORY" --title "Parallax $GITHUB_REF_NAME" --generate-notes \
             --notes "Signing certificate SHA-256: $CERT"

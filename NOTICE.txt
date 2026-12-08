@@ -1,3 +1,16 @@
+Parallax
+https://github.com/Zoryc/Parallax
+
+This is a modified version of 3D Live Scanner by Luboš Voňásek
+(https://github.com/lvonasek/3DLiveScanner), licensed under the Apache
+License 2.0. Parallax is an independent project and is not made or endorsed
+by the original author. Every change made to the original files, with its
+author and date, is recorded in the git history of
+https://github.com/Zoryc/Parallax.
+
+The attributions and licences of the third-party code in this repository
+and in the app follow.
+
 ============================================================================
 GLM, a C++ mathematics library for graphics programming
 ============================================================================

@@ -15,3 +15,9 @@ arcore/jni/x86
 arcore/jni/x86_64
 # *.*/ above would also ignore .github/ (CI workflows)
 !.github/
+
+# Never commit model weights, keystores or phone test evidence
+*.tflite
+*.jks
+*.keystore
+/scans/
