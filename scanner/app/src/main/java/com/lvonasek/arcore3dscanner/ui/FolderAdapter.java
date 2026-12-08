@@ -107,7 +107,7 @@ class FolderAdapter extends BaseAdapter
 
   public void update() {
     clearItems();
-    if ((getPath() + "/").compareTo(AbstractActivity.getPath(false)) != 0) {
+    if ((getPath() + "/").compareTo(AbstractActivity.getScansPath()) != 0) {
       addItem(mContext.getString(R.string.folder_up));
     }
 
@@ -120,7 +120,8 @@ class FolderAdapter extends BaseAdapter
           newFolderExist = true;
         }
         File f = new File(getPath(), s);
-        if (f.isDirectory()) {
+        //hidden (import temporaries, set-aside backups) and deleted folders are not targets
+        if (f.isDirectory() && !s.startsWith(".") && !s.contains(AbstractActivity.DELETE_POSTFIX)) {
           if (Exporter.isFolder(s)) {
             if (!AbstractActivity.isTempPath(f)) {
               addItem(s);

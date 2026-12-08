@@ -2,7 +2,6 @@
 <resources>
     <!-- File Manager !-->
     <string name="no_data">没有3D模型</string>
-    <string name="migrating_data">将数据迁移到一个新的文件夹，请等待…</string>
     <string name="name_exists">一个模型已经具有相同的名称</string>
     <string name="invalid_name">文件名非法！</string>
     <string name="delete">删除数据</string>

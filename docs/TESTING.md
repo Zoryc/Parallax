@@ -102,12 +102,17 @@ The emulator cannot test scanning (see below), so a real ARM phone is the test d
 ```powershell
 $adb = "$env:LOCALAPPDATA\Android\Sdk\platform-tools\adb.exe"
 & $adb -s <serial> install -r scanner\app\build\outputs\apk\debug\app-debug.apk
-& $adb -s <serial> shell am start -n io.github.zoryc.parallax/.ui.Initializator
+& $adb -s <serial> shell am start -n io.github.zoryc.parallax/com.lvonasek.arcore3dscanner.ui.Initializator
 ```
+
+The activity needs its full class name: the app ID changed, the Java package did not, so the
+`/.ui.Initializator` shorthand points to a class that does not exist.
 
 An APK signed with a different key (for example the original GitHub release, or one built on another
 PC) cannot be updated in place: `INSTALL_FAILED_UPDATE_INCOMPATIBLE`. Uninstalling resets the app's
-settings; scans in `/sdcard/Documents/3D Live Scanner/` stay.
+settings; scans in `/sdcard/Documents/Parallax/` stay. Parallax installs next to 3D Live Scanner
+(`com.lvonasek.arcore3dscanner`), never over it; it cannot read `Documents/3D Live Scanner/`, whose
+scans can be copied in with Settings → Import scans from another folder.
 
 After a scan, collect the log without clearing the shared log buffer, and compare the mesh with a
 baseline:
@@ -128,7 +133,7 @@ powershell -ExecutionPolicy Bypass -File tools\phone_stats.ps1 -Serial <serial> 
 Columns: PID, threads (`/proc/<pid>/task`), threads named `3dr-worker` (the reconstruction worker
 plus the 7 pool threads Tango3DR creates from it, so 8 while scanning), `service-*` threads, TOTAL PSS
 in kB. A healthy scan has a flat thread count; a leak shows as a count that grows with every frame.
-Crash/ANR check on the log: `Select-String -Path logcat_full.txt -Pattern "FATAL EXCEPTION|Fatal signal|ANR in com.lvonasek"`.
+Crash/ANR check on the log: `Select-String -Path logcat_full.txt -Pattern "FATAL EXCEPTION|Fatal signal|ANR in io.github.zoryc.parallax"`.
 
 `tools/mesh_stats.py` reports triangles, connected components after welding vertices (0.5 mm),
 the share of open (boundary) edges, non-manifold edges, area, and a texture-sharpness measure
@@ -138,11 +143,11 @@ not committed.
 ### Fusion rate, storage and export tools (step 4)
 
 Where files are: the **live dataset** (per-frame `.jpg/.mat/.tms/.pcl/.bin`, `state.txt`, the model
-written at save) is in app-specific storage, `/sdcard/Android/data/com.lvonasek.arcore3dscanner/files/dataset`
+written at save) is in app-specific storage, `/sdcard/Android/data/io.github.zoryc.parallax/files/dataset`
 (readable with `adb pull`, deleted on uninstall). Finished models still go to
-`/sdcard/Documents/3D Live Scanner/<name>.obj/` (moved there with `IO.move`, copy + delete across
-mounts), and "post-process later" datasets to `Documents/3D Live Scanner/<name>.dataset/`. The old
-`Documents/3D Live Scanner/dataset` is hidden in the list and deleted when the next scan starts (if this
+`/sdcard/Documents/Parallax/<name>.obj/` (moved there with `IO.move`, copy + delete across
+mounts), and "post-process later" datasets to `Documents/Parallax/<name>.dataset/` (before the rename: `Documents/3D Live Scanner`). The old
+`Documents/<folder>/dataset` is hidden in the list and deleted when the next scan starts (if this
 install can delete it; one created by another install cannot be, and stays hidden).
 
 Forced failures for recovery tests (**debug builds only**, read once per process):
@@ -293,7 +298,7 @@ GitHub and to the supported-devices list. Cases to test on the emulator:
 
 `run.ps1` reinstalls ARCore when it is missing, so for the "missing" case uninstall it *after*
 `run.ps1` has installed the app, then relaunch with
-`adb -s <emulator> shell am start -n io.github.zoryc.parallax/.ui.Initializator`.
+`adb -s <emulator> shell am start -n io.github.zoryc.parallax/com.lvonasek.arcore3dscanner.ui.Initializator`.
 
 ## Using the virtual scene
 
@@ -807,3 +812,32 @@ ended, so the save went the normal way into Documents. Evidence in
 Back during the move was not forced on the phone (the move takes under a second); `FileManager` shows
 "Saving the model…" instead of exiting while `sSaving` is set. Afterwards: prop cleared, AI depth off,
 no bench state left.
+
+### Parallax: Settings → Import scans from another folder (review fixes, 2026-12-08)
+
+What is imported is decided in `ui/ScanImport.java` (no Android code), the copy runs in the foreground
+service `ui/ImportService.java` (dataSync, progress and Cancel in the notification), and
+`ui/ScanImporter.java` does the folder picker, the persisted read permission, the "one import at a time"
+guard and refuses Parallax's own folder. Models are copied into `.import-N.importing` at the top of
+`Documents/Parallax` and renamed into place when complete; FileAdapter/FolderAdapter hide dot-names,
+and FileManager removes `.*.importing` leftovers at list refresh while no import runs.
+
+JVM check of `ScanImport` (`tools/import_check/ScanImportCheck.java`, java.io folders standing in for
+SAF, shuffled listing order), against the classes of a debug build:
+
+```powershell
+$jdk = (Get-ChildItem "$env:LOCALAPPDATA\Android\jdk" -Directory | Select-Object -First 1).FullName + "\bin"
+$classes = "scanner\app\build\intermediates\javac\debug\compileDebugJavaWithJavac\classes"
+& "$jdk\javac.exe" -d build\import_check -cp $classes tools\import_check\ScanImportCheck.java
+& "$jdk\java.exe" -cp "build\import_check;$classes;$env:LOCALAPPDATA\Android\Sdk\platforms\android-35\android.jar" ScanImportCheck
+```
+
+2026-12-08: 17/17 pass. Folder models and datasets copied whole; a loose `.obj` goes into `name.obj/`
+with its `.mtl`, `.mtl.png` and textures (read from the `.obj`/`.mtl`); a loose `.ply` into
+`name.ply/`; models in user folders (`Rooms/r.obj`, `Rooms/Nested/deep.ply`) keep the structure,
+folders without models are not created; orphan `.mtl`/textures, `.glb`, `.txt`, `position.txt` and
+hidden entries are not imported; an existing model is skipped and not changed; a second run skips
+all 8; a forced read failure of one texture fails only that model and leaves no temporary folder;
+Cancel during the 3rd model stops with 2 imported and no temporary folder; `sweep` removes old
+leftovers. Not yet tested on the phone (folder picker, permission after leaving Settings, the
+notification and Cancel, the list refresh).

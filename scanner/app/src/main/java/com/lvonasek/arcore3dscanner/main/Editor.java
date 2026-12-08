@@ -416,11 +416,11 @@ public class Editor extends View implements Button.OnClickListener, View.OnTouch
     builder.setView(input);
     builder.setPositiveButton(mContext.getString(android.R.string.ok), (dialog, which) -> {
       //delete old during overwrite
-      File file = new File(AbstractActivity.getPath(false), input.getText().toString() + Exporter.EXT_OBJ);
+      File file = new File(AbstractActivity.getScansPath(), input.getText().toString() + Exporter.EXT_OBJ);
       try {
         if (file.exists())
           for(String s : Exporter.getObjResources(file))
-            if (new File(AbstractActivity.getPath(false), s).delete())
+            if (new File(AbstractActivity.getScansPath(), s).delete())
               Log.d(AbstractActivity.TAG, "File " + s + " deleted");
       } catch(Exception e) {
         e.printStackTrace();
@@ -431,9 +431,9 @@ public class Editor extends View implements Button.OnClickListener, View.OnTouch
         final File obj = new File(AbstractActivity.getTempPath(), timestamp + Exporter.EXT_OBJ);
         JNI.saveWithTextures(obj.getAbsolutePath().getBytes());
         for(String s : Exporter.getObjResources(obj.getAbsoluteFile()))
-          if (IO.move(new File(AbstractActivity.getTempPath(), s), new File(AbstractActivity.getPath(false), s)))
+          if (IO.move(new File(AbstractActivity.getTempPath(), s), new File(AbstractActivity.getScansPath(), s)))
             Log.d(AbstractActivity.TAG, "File " + s + " saved");
-        final File file2save = new File(AbstractActivity.getPath(false), input.getText().toString() + Exporter.EXT_OBJ);
+        final File file2save = new File(AbstractActivity.getScansPath(), input.getText().toString() + Exporter.EXT_OBJ);
         if (IO.move(obj, file2save))
           Log.d(AbstractActivity.TAG, "Obj file " + file2save.toString() + " saved.");
         mContext.runOnUiThread(() -> mProgress.setVisibility(View.GONE));

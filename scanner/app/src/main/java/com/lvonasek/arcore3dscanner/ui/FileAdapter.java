@@ -57,7 +57,7 @@ class FileAdapter extends BaseAdapter
   {
     mContext = context;
     mColumns = columns;
-    mPath = AbstractActivity.getPath(false);
+    mPath = AbstractActivity.getScansPath();
     mSelected = new ArrayList<>();
 
     mContext.setColumns(columns);
@@ -198,7 +198,7 @@ class FileAdapter extends BaseAdapter
   }
 
   public boolean hasParent() {
-    return (getPath() + "/").compareTo(AbstractActivity.getPath(false)) != 0;
+    return (getPath() + "/").compareTo(AbstractActivity.getScansPath()) != 0;
   }
 
   public void toParent() {
@@ -341,7 +341,8 @@ class FileAdapter extends BaseAdapter
 
       ArrayList<String> folders = new ArrayList<>();
       for (String s : files) {
-        if (s.contains(AbstractActivity.DELETE_POSTFIX) || Exporter.isBackup(s)) {
+        //hidden: set-aside backups (.x.replaced), import temporaries (.import-N.importing), .nomedia
+        if (s.contains(AbstractActivity.DELETE_POSTFIX) || s.startsWith(".")) {
           continue;
         }
         File f = new File(getPath(), s);
@@ -356,7 +357,7 @@ class FileAdapter extends BaseAdapter
 
       ArrayList<String> data = new ArrayList<>();
       for (String s : files) {
-        if (s.contains(AbstractActivity.DELETE_POSTFIX) || Exporter.isBackup(s)) {
+        if (s.contains(AbstractActivity.DELETE_POSTFIX) || s.startsWith(".")) {
           continue;
         }
         if (Exporter.isFolder(s)) {

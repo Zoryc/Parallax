@@ -75,7 +75,7 @@ public class Exporter
    */
   public static synchronized File export(File file, String filename) {
     File file2save = null;
-    File folder = new File(AbstractActivity.getPath(false));
+    File folder = new File(AbstractActivity.getScansPath());
     ArrayList<File[]> moves = new ArrayList<>();
     LinkedHashSet<File> replaced = new LinkedHashSet<>();
 

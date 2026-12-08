@@ -134,9 +134,24 @@ public class FileManager extends AbstractActivity implements View.OnClickListene
   }
 
   @Override
+  protected void onPause()
+  {
+    ScanImporter.setOnFinished(null);
+    super.onPause();
+  }
+
+  @Override
   protected void onResume()
   {
     super.onResume();
+    //Settings > Import scans finished while the list is shown: show the new models
+    ScanImporter.setOnFinished(() -> {
+      if (mList.getVisibility() == View.VISIBLE) {
+        mAdapter.update();
+        mText.setText(R.string.no_data);
+        mText.setVisibility(mAdapter.getCount() == 0 ? View.VISIBLE : View.GONE);
+      }
+    });
     mAdd.setVisibility(View.VISIBLE);
     mCancel.setVisibility(View.GONE);
     mProgress.setVisibility(View.GONE);
@@ -255,8 +270,10 @@ public class FileManager extends AbstractActivity implements View.OnClickListene
                 getString(R.string.scan_not_saved), Toast.LENGTH_LONG).show());
       }
 
-      Exporter.recoverBackups(new File(getPath(false)));
-      Exporter.makeStructure(getPath(false));
+      Exporter.recoverBackups(new File(getScansPath()));
+      if (!ScanImporter.isRunning())
+        ScanImport.sweep(new File(getScansPath())); //an import killed half-way
+      Exporter.makeStructure(getScansPath());
 
       //get list of files
       runOnUiThread(() -> {
@@ -399,7 +416,7 @@ public class FileManager extends AbstractActivity implements View.OnClickListene
           File path;
           do {
             index++;
-            path = new File(getPath(false), "Import_" + index + ".obj");
+            path = new File(getScansPath(), "Import_" + index + ".obj");
           } while (path.exists());
           path.mkdirs();
 
@@ -586,7 +603,7 @@ public class FileManager extends AbstractActivity implements View.OnClickListene
     //the model file is moved last: if it is gone from the scan folder and in Documents under
     //this name, an interrupted earlier run saved it and only the dataset part is left to do
     String ext = file.getName().endsWith(Exporter.EXT_PLY) ? Exporter.EXT_PLY : Exporter.EXT_OBJ;
-    File saved = new File(getPath(false), filename + ext);
+    File saved = new File(getScansPath(), filename + ext);
     boolean alreadySaved = !file.exists() && saved.isFile();
     File file2save = alreadySaved ? saved : Exporter.export(file, filename);
 

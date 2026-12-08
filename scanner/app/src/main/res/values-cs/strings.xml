@@ -2,7 +2,6 @@
 <resources>
     <!-- File Manager !-->
     <string name="no_data">Žádné 3D modely</string>
-    <string name="migrating_data">Migrace dat do nové složky, počkejte prosím…</string>
     <string name="name_exists">Model s zadaným jménem už existuje.</string>
     <string name="invalid_name">Neplatné jméno!</string>
     <string name="delete">Odstranit data</string>

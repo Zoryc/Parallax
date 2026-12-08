@@ -2,7 +2,6 @@
 <resources>
     <!-- File Manager !-->
     <string name="no_data">Keine 3D-Modelle</string>
-    <string name="migrating_data">Daten werden in einen neuen Ordner migriert, bitte warten…</string>
     <string name="name_exists">Ein Modell mit dem eingegebenen Namen existiert bereits.</string>
     <string name="invalid_name">Ungültiger Dateiname!</string>
     <string name="delete">Daten löschen</string>

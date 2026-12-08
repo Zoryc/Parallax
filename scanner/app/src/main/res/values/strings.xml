@@ -3,7 +3,6 @@
     <!-- File Manager !-->
     <string name="app_name" translatable="false">Parallax</string>
     <string name="no_data">No 3D models</string>
-    <string name="migrating_data">Migrating data into a new folder, please wait…</string>
     <string name="name_exists">A model with the entered name already exists.</string>
     <string name="invalid_name">Invalid file name!</string>
     <string name="delete">Delete data</string>
@@ -152,10 +151,15 @@
     <string name="warning">Warning</string>
     <string name="notification_channel" tools:ignore="MissingTranslation">Saving and post-processing</string>
     <string name="import_scans" tools:ignore="MissingTranslation">Import scans from another folder…</string>
-    <string name="import_scans_summary" tools:ignore="MissingTranslation">Copies models from a folder you pick, for example Documents/3D Live Scanner, into Documents/Parallax. The originals are not changed.</string>
+    <string name="import_scans_summary" tools:ignore="MissingTranslation">Copies models and datasets from a folder you pick, for example Documents/3D Live Scanner, into Documents/Parallax, with their subfolders. The originals are not changed.</string>
     <string name="import_scans_running" tools:ignore="MissingTranslation">Importing scans…</string>
-    <string name="import_scans_result" tools:ignore="MissingTranslation">Scans imported: %1$d. Already there (skipped): %2$d. Failed: %3$d.</string>
+    <string name="import_scans_result" tools:ignore="MissingTranslation">Scans imported: %1$d. Already there (skipped): %2$d. Not a scan (ignored): %3$d. Failed: %4$d.</string>
+    <string name="import_scans_progress" tools:ignore="MissingTranslation">Imported: %1$d. %2$s</string>
+    <string name="import_scans_cancelled" tools:ignore="MissingTranslation">Import cancelled. Scans imported before that: %1$d.</string>
+    <string name="import_scans_busy" tools:ignore="MissingTranslation">An import is already running.</string>
+    <string name="import_scans_own_folder" tools:ignore="MissingTranslation">This is Parallax\'s own folder. Pick the folder you want to copy scans from.</string>
     <string name="import_scans_failed" tools:ignore="MissingTranslation">No folder picker is available on this phone.</string>
+    <string name="import_scans_not_started" tools:ignore="MissingTranslation">The import could not be started.</string>
     <string name="scan_not_saved" tools:ignore="MissingTranslation">The scan could not be saved to Documents/Parallax. It is kept in the app and saved again the next time the file list opens.</string>
     <string name="scan_saved_later" tools:ignore="MissingTranslation">A scan that could not be saved before is now saved as</string>
     <string name="texturing_failed" tools:ignore="MissingTranslation">Texturing failed. The model was saved without textures, and the scan as a dataset (.dataset) that can be processed again.</string>

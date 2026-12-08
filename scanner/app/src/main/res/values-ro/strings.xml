@@ -2,7 +2,6 @@
 <resources>
     <!-- File Manager !-->
     <string name="no_data">Nu există modele 3D</string>
-    <string name="migrating_data">Migrarea datelor într-un nou dosar, vă rugăm să așteptați…</string>
     <string name="name_exists">Există deja un model cu acest nume.</string>
     <string name="invalid_name">Nume de fișier incorect!</string>
     <string name="delete">Ștergeți datele</string>

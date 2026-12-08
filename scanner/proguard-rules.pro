@@ -1,5 +1,5 @@
 # R8 rules for the release build (proguard-android-optimize.txt + these +
-# consumer rules shipped in the ARCore, AR Engine, GVR and Retrofit AARs/JARs).
+# consumer rules shipped in the ARCore, AR Engine and GVR AARs/JARs).
 
 -ignorewarnings
 -keepattributes *Annotation*,Exceptions,InnerClasses,Signature,EnclosingMethod

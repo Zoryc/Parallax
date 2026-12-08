@@ -41,8 +41,9 @@ instead of replacing it.
 - **Model viewer and editor**: orbit, first-person and top views, distance measuring, cut and clean up,
   Cardboard VR view.
 - **Export and share**: OBJ (with MTL and texture), binary PLY, glTF binary (.glb), screenshots and videos.
-- **Import scans from another folder** (Settings): copies models, for example from
-  `Documents/3D Live Scanner`, into Parallax's folder.
+- **Import scans from another folder** (Settings): copies models and datasets, for example from
+  `Documents/3D Live Scanner`, into Parallax's folder, keeping your subfolders. It runs in the
+  background with a notification you can cancel from. Models that are already there are skipped.
 
 Models are saved in `Documents/Parallax` on the phone.
 

@@ -37,7 +37,7 @@ public abstract class AbstractActivity extends Activity {
   protected static final String TEMP_DIRECTORY = "dataset";
   protected static final String URL_KEY = "URL2OPEN";
 
-  private static final String NEW_MODEL_DIRECTORY = "/Parallax/";
+  static final String NEW_MODEL_DIRECTORY = "/Parallax/";
   private static final int PERMISSIONS_CODE = 1987;
   public static final String TAG = "arcore_app";
 
@@ -319,11 +319,11 @@ public abstract class AbstractActivity extends Activity {
   }
 
   /**
-   * The scans folder, Documents/Parallax, created when missing. {@code migrate} is ignored:
-   * 3D Live Scanner moved its old "Models" folders here; Parallax is a separate app and leaves
-   * another app's folders alone (Settings > Import scans copies models in instead).
+   * The scans folder, Documents/Parallax, created when missing. (3D Live Scanner moved its old
+   * "Models" folders here; Parallax is a separate app and leaves another app's folders alone:
+   * Settings > Import scans copies models in instead, see ScanImporter.)
    */
-  public static String getPath(boolean migrate) {
+  public static String getScansPath() {
     String dir = Environment.getExternalStoragePublicDirectory(Environment.DIRECTORY_DOCUMENTS).getPath() + NEW_MODEL_DIRECTORY;
 
     if (new File(dir).mkdir())
@@ -361,7 +361,7 @@ public abstract class AbstractActivity extends Activity {
 
   /** The dataset directory of app versions before step 4 (in Documents). */
   public static File getLegacyTempPath() {
-    return new File(getPath(false), TEMP_DIRECTORY);
+    return new File(getScansPath(), TEMP_DIRECTORY);
   }
 
   /** True for the live dataset directory, now or in an older app version. */
@@ -375,7 +375,7 @@ public abstract class AbstractActivity extends Activity {
     String mode = getDatasetMode();
     Context context = sAppContext;
     if ((context == null) || mode.equals("documents"))
-      return new File(getPath(false));
+      return new File(getScansPath());
     if (mode.equals("files"))
       return context.getFilesDir();
     File external = context.getExternalFilesDir(null);
@@ -439,7 +439,7 @@ public abstract class AbstractActivity extends Activity {
       Log.w(TAG, "debug.scanner.fail documents: Documents treated as not writable");
       return false;
     }
-    File probe = new File(getPath(false), ".write_test");
+    File probe = new File(getScansPath(), ".write_test");
     try (java.io.FileOutputStream out = new java.io.FileOutputStream(probe)) {
       out.write(0);
     } catch (Exception e) {
@@ -545,7 +545,7 @@ public abstract class AbstractActivity extends Activity {
       for (File file : files)
         if (file.getName().endsWith(".bin") && file.delete())
           Log.d(TAG, file + " deleted");
-    File dataset = new File(getPath(false), name + Exporter.EXT_DATASET);
+    File dataset = new File(getScansPath(), name + Exporter.EXT_DATASET);
     if (IO.move(dir, dataset)) {
       Log.d(TAG, "Dataset saved as " + dataset);
       return dataset;

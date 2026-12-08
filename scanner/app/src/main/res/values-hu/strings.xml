@@ -2,7 +2,6 @@
 <resources>
     <!-- File Manager !-->
     <string name="no_data">Nincsenek 3D-s modellek</string>
-    <string name="migrating_data">Az adatok áttelepítése egy új mappába, kérjük várjon…</string>
     <string name="name_exists">Egy modell a nevével van.</string>
     <string name="invalid_name">Rossz a fájl neve!</string>
     <string name="delete">Adatok törlése</string>

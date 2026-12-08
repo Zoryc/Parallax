@@ -5,19 +5,19 @@ import android.content.ContentResolver;
 import android.content.Intent;
 import android.database.Cursor;
 import android.net.Uri;
+import android.os.Environment;
 import android.provider.DocumentsContract;
 import android.util.Log;
 import android.widget.Toast;
 
 import com.lvonasek.arcore3dscanner.R;
-import com.lvonasek.utils.IO;
 
-import java.io.File;
-import java.io.FileOutputStream;
 import java.io.IOException;
 import java.io.InputStream;
-import java.io.OutputStream;
+import java.util.ArrayList;
+import java.util.List;
 import java.util.Locale;
+import java.util.concurrent.atomic.AtomicBoolean;
 
 /**
  * Settings > "Import scans from another folder…": copies models from a folder the user picks
@@ -26,31 +26,50 @@ import java.util.Locale;
  * Parallax has its own applicationId, so under scoped storage (Android 11+) it cannot read the
  * files 3D Live Scanner (or an earlier Parallax install) wrote to Documents. A folder the user
  * picks in the system file picker can be read whoever created it. The originals are only read,
- * never changed or deleted.
- *
- * Top-level entries of the picked folder are imported when they look like a scan: folders or
- * files named *.obj / *.ply / *.glb / *.dataset, and the *.mtl / *.png / *.jpg files that go with
- * a loose .obj (FileManager's Exporter.makeStructure files those into a model folder later).
- * An entry whose name already exists in Documents/Parallax is skipped. Each entry is copied under
- * a hidden temporary name and renamed when complete, so a failed copy leaves nothing half-done.
+ * never changed or deleted. What is imported is decided in ScanImport; the copy runs in the
+ * foreground service ImportService, so it goes on when the user leaves Settings or the app.
  */
 public final class ScanImporter {
 
   public static final int REQUEST_CODE = 1990;
   private static final String TAG = "ScanImporter";
-  private static final String[] TYPES = {".obj", ".ply", ".glb", ".dataset", ".mtl", ".png", ".jpg"};
+  private static final String EXTERNAL_STORAGE = "com.android.externalstorage.documents";
   private static final String[] COLUMNS = {
           DocumentsContract.Document.COLUMN_DOCUMENT_ID,
           DocumentsContract.Document.COLUMN_DISPLAY_NAME,
           DocumentsContract.Document.COLUMN_MIME_TYPE};
 
+  /** Set from the folder pick until ImportService has finished: one import at a time. */
+  static final AtomicBoolean RUNNING = new AtomicBoolean(false);
+  /** Refreshes the file list when an import finishes (FileManager, while it is visible). */
+  private static volatile Runnable sOnFinished;
+
   private ScanImporter() {}
+
+  public static boolean isRunning() {
+    return RUNNING.get();
+  }
+
+  public static void setOnFinished(Runnable onFinished) {
+    sOnFinished = onFinished;
+  }
+
+  static void notifyFinished() {
+    Runnable r = sOnFinished;
+    if (r != null)
+      r.run();
+  }
 
   /** Opens the system folder picker, starting at Documents/3D Live Scanner where it exists. */
   public static void pickFolder(Activity activity) {
+    if (isRunning()) {
+      Toast.makeText(activity, R.string.import_scans_busy, Toast.LENGTH_LONG).show();
+      return;
+    }
     Intent intent = new Intent(Intent.ACTION_OPEN_DOCUMENT_TREE);
     intent.putExtra(DocumentsContract.EXTRA_INITIAL_URI, DocumentsContract.buildDocumentUri(
-            "com.android.externalstorage.documents", "primary:Documents/3D Live Scanner"));
+            EXTERNAL_STORAGE, "primary:Documents/3D Live Scanner"));
+    intent.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION | Intent.FLAG_GRANT_PERSISTABLE_URI_PERMISSION);
     try {
       activity.startActivityForResult(intent, REQUEST_CODE);
     } catch (Exception e) {
@@ -59,94 +78,90 @@ public final class ScanImporter {
     }
   }
 
-  /** Call from onActivityResult. Copies on a background thread and reports with a toast. */
+  /** Call from onActivityResult: starts ImportService for the picked folder. */
   public static void onActivityResult(Activity activity, int requestCode, int resultCode, Intent data) {
     if ((requestCode != REQUEST_CODE) || (resultCode != Activity.RESULT_OK) || (data == null) || (data.getData() == null))
       return;
-    final Uri tree = data.getData();
-    final ContentResolver resolver = activity.getContentResolver();
-    final File target = new File(AbstractActivity.getPath(false));
-    Toast.makeText(activity, R.string.import_scans_running, Toast.LENGTH_SHORT).show();
-    new Thread(() -> {
-      int imported = 0, skipped = 0, failed = 0;
-      // leftovers of an import that was killed half-way
-      File[] old = target.listFiles((dir, name) -> name.startsWith(".") && name.endsWith(".importing"));
-      if (old != null)
-        for (File f : old)
-          IO.deleteRecursive(f);
-      try {
-        Uri children = DocumentsContract.buildChildDocumentsUriUsingTree(tree, DocumentsContract.getTreeDocumentId(tree));
-        try (Cursor c = resolver.query(children, COLUMNS, null, null, null)) {
-          while ((c != null) && c.moveToNext()) {
-            String id = c.getString(0);
-            String name = c.getString(1);
-            boolean dir = DocumentsContract.Document.MIME_TYPE_DIR.equals(c.getString(2));
-            if (!isScan(name))
-              continue;
-            File dest = new File(target, name);
-            if (dest.exists()) {
-              skipped++;
-              continue;
-            }
-            File temp = new File(target, "." + name + ".importing");
-            IO.deleteRecursive(temp);
-            try {
-              copy(resolver, tree, id, dir, temp);
-              if (!temp.renameTo(dest))
-                throw new IOException("rename to " + dest + " failed");
-              imported++;
-              Log.d(TAG, "Imported " + name);
-            } catch (Exception e) {
-              Log.e(TAG, "Import of " + name + " failed", e);
-              IO.deleteRecursive(temp);
-              failed++;
-            }
-          }
-        }
-      } catch (Exception e) {
-        Log.e(TAG, "Reading " + tree + " failed", e);
-        failed++;
-      }
-      final String msg = activity.getString(R.string.import_scans_result, imported, skipped, failed);
-      activity.runOnUiThread(() -> Toast.makeText(activity, msg, Toast.LENGTH_LONG).show());
-    }, "scan-import").start();
-  }
-
-  private static boolean isScan(String name) {
-    if ((name == null) || name.startsWith(".") || name.contains("/"))
-      return false;
-    String lower = name.toLowerCase(Locale.US);
-    for (String type : TYPES)
-      if (lower.endsWith(type))
-        return true;
-    return false;
-  }
-
-  private static void copy(ContentResolver resolver, Uri tree, String id, boolean dir, File dest) throws IOException {
-    if (!dir) {
-      try (InputStream in = resolver.openInputStream(DocumentsContract.buildDocumentUriUsingTree(tree, id));
-           OutputStream out = new FileOutputStream(dest)) {
-        if (in == null)
-          throw new IOException("cannot open " + id);
-        byte[] buffer = new byte[1 << 16];
-        int n;
-        while ((n = in.read(buffer)) > 0)
-          out.write(buffer, 0, n);
-      }
+    Uri tree = data.getData();
+    if (isOwnFolder(tree)) {
+      Toast.makeText(activity, R.string.import_scans_own_folder, Toast.LENGTH_LONG).show();
       return;
     }
-    if (!dest.mkdirs() && !dest.isDirectory())
-      throw new IOException("cannot create " + dest);
-    Uri children = DocumentsContract.buildChildDocumentsUriUsingTree(tree, id);
-    try (Cursor c = resolver.query(children, COLUMNS, null, null, null)) {
-      if (c == null)
-        throw new IOException("cannot list " + id);
-      while (c.moveToNext()) {
-        String name = c.getString(1);
-        if ((name == null) || name.contains("/") || name.equals(".") || name.equals(".."))
-          continue;
-        copy(resolver, tree, c.getString(0), DocumentsContract.Document.MIME_TYPE_DIR.equals(c.getString(2)), new File(dest, name));
-      }
+    if (!RUNNING.compareAndSet(false, true)) {
+      Toast.makeText(activity, R.string.import_scans_busy, Toast.LENGTH_LONG).show();
+      return;
     }
+    //the grant of the picker result ends with this activity: keep it until the import is done
+    try {
+      activity.getContentResolver().takePersistableUriPermission(tree, Intent.FLAG_GRANT_READ_URI_PERMISSION);
+    } catch (Exception e) {
+      Log.w(TAG, "No persistable permission for " + tree, e);
+    }
+    try {
+      Intent service = new Intent(activity, ImportService.class);
+      service.setData(tree);
+      service.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION);
+      activity.startForegroundService(service);
+      Toast.makeText(activity, R.string.import_scans_running, Toast.LENGTH_SHORT).show();
+    } catch (Exception e) {
+      Log.e(TAG, "Starting the import failed", e);
+      releasePermission(activity.getContentResolver(), tree);
+      RUNNING.set(false);
+      Toast.makeText(activity, R.string.import_scans_not_started, Toast.LENGTH_LONG).show();
+    }
+  }
+
+  static void releasePermission(ContentResolver resolver, Uri tree) {
+    try {
+      resolver.releasePersistableUriPermission(tree, Intent.FLAG_GRANT_READ_URI_PERMISSION);
+    } catch (Exception e) {
+      Log.w(TAG, "Releasing the permission for " + tree + " failed", e);
+    }
+  }
+
+  /** Documents/Parallax itself or a folder inside it: importing it would copy scans into themselves. */
+  private static boolean isOwnFolder(Uri tree) {
+    try {
+      if (!EXTERNAL_STORAGE.equals(tree.getAuthority()))
+        return false;
+      String id = DocumentsContract.getTreeDocumentId(tree).toLowerCase(Locale.US) + "/";
+      String own = ("primary:" + Environment.DIRECTORY_DOCUMENTS
+              + AbstractActivity.NEW_MODEL_DIRECTORY).toLowerCase(Locale.US); // primary:documents/parallax/
+      return id.startsWith(own);
+    } catch (Exception e) {
+      return false;
+    }
+  }
+
+  /** The picked folder, read through the Storage Access Framework (null = the folder itself). */
+  static ScanImport.Source source(ContentResolver resolver, Uri tree) {
+    return new ScanImport.Source() {
+      @Override
+      public List<ScanImport.Entry> list(String dirId) throws IOException {
+        if (dirId == null)
+          dirId = DocumentsContract.getTreeDocumentId(tree);
+        ArrayList<ScanImport.Entry> out = new ArrayList<>();
+        Uri children = DocumentsContract.buildChildDocumentsUriUsingTree(tree, dirId);
+        try (Cursor c = resolver.query(children, COLUMNS, null, null, null)) {
+          if (c == null)
+            throw new IOException("cannot list " + dirId);
+          while (c.moveToNext())
+            out.add(new ScanImport.Entry(c.getString(0), c.getString(1),
+                    DocumentsContract.Document.MIME_TYPE_DIR.equals(c.getString(2))));
+        } catch (SecurityException | IllegalArgumentException e) {
+          throw new IOException(e);
+        }
+        return out;
+      }
+
+      @Override
+      public InputStream open(String fileId) throws IOException {
+        try {
+          return resolver.openInputStream(DocumentsContract.buildDocumentUriUsingTree(tree, fileId));
+        } catch (SecurityException | IllegalArgumentException e) {
+          throw new IOException(e);
+        }
+      }
+    };
   }
 }
