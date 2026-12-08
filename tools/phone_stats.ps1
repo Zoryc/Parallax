@@ -16,7 +16,7 @@ param(
   [int]$Count = 1,
   [int]$Interval = 5,
   [string]$Out = '',
-  [string]$Package = 'com.lvonasek.arcore3dscanner'
+  [string]$Package = 'io.github.zoryc.parallax'
 )
 $adb = "$env:LOCALAPPDATA\Android\Sdk\platform-tools\adb.exe"
 if ($Out -and -not (Test-Path $Out)) { 'time,pid,threads,worker_threads,service_threads,pss_kb' | Out-File -Encoding ascii $Out }

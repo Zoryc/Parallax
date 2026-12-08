@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Mesh and texture statistics for comparing 3D Live Scanner exports (OBJ + MTL + PNG).
+"""Mesh and texture statistics for comparing Parallax exports (OBJ + MTL + PNG).
 
 Usage:
     python tools/mesh_stats.py scans/<before>/model/<name>.obj

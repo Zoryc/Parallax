@@ -32,8 +32,9 @@ param(
 
 $ErrorActionPreference = 'Stop'
 $RepoRoot = (Resolve-Path "$PSScriptRoot\..\..").Path
-$Package = 'com.lvonasek.arcore3dscanner'
-$Activity = "$Package/.ui.Initializator"
+$Package = 'io.github.zoryc.parallax'
+# the Java package (namespace) is still com.lvonasek.arcore3dscanner, so the class name is spelled out
+$Activity = "$Package/com.lvonasek.arcore3dscanner.ui.Initializator"
 $Apk = Join-Path $RepoRoot 'scanner\app\build\outputs\apk\debug\app-debug.apk'
 $adb = Join-Path $SdkRoot 'platform-tools\adb.exe'
 $emulator = Join-Path $SdkRoot 'emulator\emulator.exe'
