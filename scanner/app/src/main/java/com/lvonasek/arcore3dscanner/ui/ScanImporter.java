@@ -69,6 +69,11 @@ public final class ScanImporter {
     Toast.makeText(activity, R.string.import_scans_running, Toast.LENGTH_SHORT).show();
     new Thread(() -> {
       int imported = 0, skipped = 0, failed = 0;
+      // leftovers of an import that was killed half-way
+      File[] old = target.listFiles((dir, name) -> name.startsWith(".") && name.endsWith(".importing"));
+      if (old != null)
+        for (File f : old)
+          IO.deleteRecursive(f);
       try {
         Uri children = DocumentsContract.buildChildDocumentsUriUsingTree(tree, DocumentsContract.getTreeDocumentId(tree));
         try (Cursor c = resolver.query(children, COLUMNS, null, null, null)) {
