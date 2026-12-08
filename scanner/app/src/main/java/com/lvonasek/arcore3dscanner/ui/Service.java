@@ -39,6 +39,7 @@ public class Service extends android.app.Service
   public static final String SERVICE_ERROR = "service_error";
   /** Texturing failed: the link is the untextured model; keep the dataset as well. */
   public static final String SERVICE_KEEP_DATASET = "service_keep_dataset";
+  public static final String SERVICE_SAVING_AS = "service_saving_as";
 
   public static final int SERVICE_NOT_RUNNING = 0;
   public static final int SERVICE_POSTPROCESS = 1;
@@ -176,14 +177,23 @@ public class Service extends android.app.Service
     finish(link);
   }
 
-  /** Whether the last job asked to keep the dataset (and clears it). */
-  public static synchronized boolean takeKeepDataset(Context context)
+  /** Whether the last job asked to keep the dataset. It stays set until reset(), so a save
+   *  that is interrupted and run again still keeps it. */
+  public static synchronized boolean isKeepDataset(Context context)
   {
-    SharedPreferences pref = PreferenceManager.getDefaultSharedPreferences(context);
-    boolean keep = pref.getBoolean(SERVICE_KEEP_DATASET, false);
-    if (keep)
-      pref.edit().putBoolean(SERVICE_KEEP_DATASET, false).commit();
-    return keep;
+    return PreferenceManager.getDefaultSharedPreferences(context).getBoolean(SERVICE_KEEP_DATASET, false);
+  }
+
+  /** The name (without extension) the finished scan is being saved as, "" if none: a save
+   *  that was interrupted goes on under the same name. Cleared by reset(). */
+  public static synchronized String getSavingAs(Context context)
+  {
+    return PreferenceManager.getDefaultSharedPreferences(context).getString(SERVICE_SAVING_AS, "");
+  }
+
+  public static synchronized void setSavingAs(Context context, String name)
+  {
+    PreferenceManager.getDefaultSharedPreferences(context).edit().putString(SERVICE_SAVING_AS, name).commit();
   }
 
   public static synchronized void finish(String link)
@@ -228,6 +238,8 @@ public class Service extends android.app.Service
     e.putInt(SERVICE_RUNNING, serviceId);
     e.putString(SERVICE_LINK, "");
     e.putString(SERVICE_ERROR, "");
+    e.putBoolean(SERVICE_KEEP_DATASET, false); //a new job: nothing of an earlier save applies
+    e.putString(SERVICE_SAVING_AS, "");
     e.commit();
     activity.runOnUiThread(() -> {
       try {
@@ -300,6 +312,9 @@ public class Service extends android.app.Service
     SharedPreferences.Editor e = PreferenceManager.getDefaultSharedPreferences(context).edit();
     e.putInt(SERVICE_RUNNING, SERVICE_NOT_RUNNING);
     e.putString(SERVICE_LINK, "");
+    //the finished job is done with: in the same commit, so a kill cannot leave half of it
+    e.putBoolean(SERVICE_KEEP_DATASET, false);
+    e.putString(SERVICE_SAVING_AS, "");
     e.commit();
   }
 }

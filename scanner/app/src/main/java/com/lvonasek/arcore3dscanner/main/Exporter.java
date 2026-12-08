@@ -67,8 +67,13 @@ public class Exporter
    * Overwriting a model of the same name: its files (and any other file a new one would
    * replace) are first renamed aside in Documents, restored if the export fails and deleted
    * only after every new file is in place, so a failed export never loses the old model.
+   *
+   * An export that was interrupted (the process killed after some resources were moved, the
+   * .obj is moved last) is resumed by the next call: a resource that is no longer in the
+   * source folder but already in Documents counts as moved and is kept, and the .mtl is read
+   * from whichever of the two folders has it, so its textures are still found and moved.
    */
-  public static File export(File file, String filename) {
+  public static synchronized File export(File file, String filename) {
     File file2save = null;
     File folder = new File(AbstractActivity.getPath(false));
     ArrayList<File[]> moves = new ArrayList<>();
@@ -77,26 +82,31 @@ public class Exporter
     if (file.getAbsolutePath().endsWith(Exporter.EXT_OBJ)) {
       file2save = new File(folder, filename + Exporter.EXT_OBJ);
 
-      //old model of the same name: all its files are replaced
+      ArrayList<String> resources = Exporter.getObjResources(file.getAbsoluteFile(), folder);
+      for (String s : resources)
+        moves.add(new File[] {new File(file.getParent(), s), new File(folder, s)});
+      moves.add(new File[] {file, file2save});
+
+      //old model of the same name: all its files are replaced, except the ones this model
+      //already moved there in an interrupted export (same name, source gone)
       try {
-        if (file2save.exists())
-          for (String s : Exporter.getObjResources(file2save))
-            replaced.add(new File(folder, s));
+        if (file2save.isFile())
+          for (String s : Exporter.getObjResources(file2save, null))
+            if (!resources.contains(s) || new File(file.getParent(), s).exists())
+              replaced.add(new File(folder, s));
       } catch (Exception e) {
         e.printStackTrace();
       }
-
-      for (String s : Exporter.getObjResources(file.getAbsoluteFile()))
-        moves.add(new File[] {new File(file.getParent(), s), new File(folder, s)});
-      moves.add(new File[] {file, file2save});
     } else if (file.getAbsolutePath().endsWith(Exporter.EXT_PLY)) {
       file2save = new File(folder, filename + Exporter.EXT_PLY);
       moves.add(new File[] {file, file2save});
     }
     if (file2save == null)
       return null;
+    //a destination is replaced only by a file that is still to be moved
     for (File[] m : moves)
-      replaced.add(m[1]);
+      if (m[0].exists())
+        replaced.add(m[1]);
 
     //overwrite: rename the files that will be replaced aside (same folder), all or nothing
     ArrayList<File[]> backups = new ArrayList<>();
@@ -119,12 +129,19 @@ public class Exporter
     ArrayList<File[]> done = new ArrayList<>();
     for (File[] m : moves) {
       if (!m[0].exists() && !m[0].equals(file)) {
-        Log.w(AbstractActivity.TAG, "Missing model resource " + m[0]); //e.g. an optional .mtl.png
+        if (m[1].exists())
+          Log.i(AbstractActivity.TAG, "Model resource " + m[1] + " already saved (interrupted export)");
+        else
+          Log.w(AbstractActivity.TAG, "Missing model resource " + m[0]); //e.g. an optional .mtl.png
         continue;
       }
       if (IO.move(m[0], m[1])) {
         Log.d(AbstractActivity.TAG, "File " + m[1] + " saved");
         done.add(m);
+        if (killDuringExportForTest && (done.size() == Math.max(1, moves.size() / 2))) {
+          Log.e(AbstractActivity.TAG, "debug.scanner.fail killexport: killing the process after " + done.size() + " of " + moves.size() + " files");
+          android.os.Process.killProcess(android.os.Process.myPid());
+        }
         continue;
       }
       Log.e(AbstractActivity.TAG, "Saving " + m[1] + " failed, moving the model back");
@@ -157,8 +174,40 @@ public class Exporter
     return file2save;
   }
 
+  /** Set by the app in debug builds (debug.scanner.fail contains "killexport"): export() kills
+   *  the process after half of the model's files are moved, to test the resumed export. */
+  public static volatile boolean killDuringExportForTest = false;
+
   /** Suffix of an old model file set aside while a model of the same name is saved. */
   private static final String BACKUP_POSTFIX = ".replaced";
+
+  /** True for a file or folder export() set aside (".<name>.replaced"): never listed. */
+  public static boolean isBackup(String name) {
+    return name.startsWith(".") && name.endsWith(BACKUP_POSTFIX);
+  }
+
+  /**
+   * Files export() set aside and left behind because the process was killed during an
+   * export: each goes back to its name if that is free (the export did not finish), else it
+   * is deleted (the new file is in place). Run before the file list is read.
+   */
+  public static synchronized void recoverBackups(File folder) {
+    File[] files = folder.listFiles();
+    if (files == null)
+      return;
+    for (File backup : files) {
+      String name = backup.getName();
+      if (!isBackup(name) || (name.length() <= 1 + BACKUP_POSTFIX.length()))
+        continue;
+      File original = new File(folder, name.substring(1, name.length() - BACKUP_POSTFIX.length()));
+      if (!original.exists() && backup.renameTo(original)) {
+        Log.w(AbstractActivity.TAG, "Interrupted export: " + original + " restored");
+      } else {
+        IO.deleteRecursive(backup);
+        Log.w(AbstractActivity.TAG, "Interrupted export: " + backup + " removed");
+      }
+    }
+  }
 
   /** Puts the files export() set aside back (newest first). */
   private static void restoreBackups(ArrayList<File[]> backups) {
@@ -212,13 +261,25 @@ public class Exporter
 
   public static ArrayList<String> getObjResources(File file)
   {
+    return getObjResources(file, null);
+  }
+
+  /**
+   * The files an .obj refers to (its .mtl, .mtl.png and textures), by name. The .mtl is read
+   * next to the .obj, or else in otherFolder (where an interrupted export already moved it).
+   */
+  public static ArrayList<String> getObjResources(File file, File otherFolder)
+  {
     HashSet<String> files = new HashSet<>();
     ArrayList<String> output = new ArrayList<>();
     String mtlLib = getMtlResource(file.getAbsolutePath());
     if (mtlLib != null) {
       output.add(mtlLib);
       output.add(mtlLib + ".png");
-      mtlLib = file.getParent() + "/" + mtlLib;
+      File mtlFile = new File(file.getParent(), mtlLib);
+      if (!mtlFile.exists() && (otherFolder != null) && new File(otherFolder, mtlLib).exists())
+        mtlFile = new File(otherFolder, mtlLib);
+      mtlLib = mtlFile.getPath();
       try (Scanner sc = new Scanner(new FileInputStream(mtlLib)))
       {
         while(sc.hasNext()) {

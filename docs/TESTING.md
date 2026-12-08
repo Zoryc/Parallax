@@ -151,6 +151,7 @@ Forced failures for recovery tests (**debug builds only**, read once per process
 & $adb -s <serial> shell setprop debug.scanner.fail texturize   # texturing fails -> untextured model + .dataset
 & $adb -s <serial> shell setprop debug.scanner.fail move        # moves into Documents fail -> scan kept, saved at next start
 & $adb -s <serial> shell setprop debug.scanner.fail documents   # Documents "not writable" -> storage dialog before a scan
+& $adb -s <serial> shell setprop debug.scanner.fail killexport  # the app kills itself after half of the model's files are moved (clear it, restart: the save resumes)
 & $adb -s <serial> shell setprop debug.scanner.fail "''"        # off
 ```
 

@@ -28,8 +28,10 @@ import java.security.MessageDigest;
 public final class AiDepth {
 
   private static final String TAG = "3DScanAI";
-  // guarded by AiDepth.class: a cancel is only sent to a rebuild that is running
+  // guarded by AiDepth.class: a cancel is only sent to a rebuild that is running, and one that
+  // came (sCancelled) is honoured until enhance() has decided which model is used
   private static boolean sRunning = false;
+  private static boolean sCancelled = false;
 
   private AiDepth() {}
 
@@ -113,6 +115,7 @@ public final class AiDepth {
     File temp = new File(input.getParentFile(), "model_ai.tmp.obj");
     synchronized (AiDepth.class) {
       sRunning = true;
+      sCancelled = false;
     }
     try {
       boolean ok = nativeRebuild(file.getAbsolutePath(), model.name, model.version, model.kind, model.width,
@@ -127,6 +130,18 @@ public final class AiDepth {
         removeIntermediate(output);
         return null;
       }
+      // a Back/Cancel during the save (after the rebuild ended) still skips the AI model: the
+      // user saw "AI depth skipped". From here on a Back is not a skip any more.
+      boolean cancelled;
+      synchronized (AiDepth.class) {
+        cancelled = sCancelled;
+        sRunning = false;
+      }
+      if (cancelled) {
+        Log.i(TAG, "AI depth: skipped by the user while saving, the ARCore-only model is used");
+        removeIntermediate(output);
+        return null;
+      }
       return output;
     } finally {
       synchronized (AiDepth.class) {
@@ -137,8 +152,9 @@ public final class AiDepth {
   }
 
   /**
-   * Deletes the model_ai.obj that enhance() returned, the .mtl texturing wrote next to it and the
-   * model_ai.tmp.mtl that JNI.save wrote with the temporary file (the .obj was renamed, not it).
+   * Deletes the model_ai.obj that enhance() returned, the .mtl texturing wrote next to it, the
+   * model_ai.tmp.mtl that JNI.save wrote with the temporary file (the .obj was renamed, not it)
+   * and the files Poisson reconstruction writes next to its input (removePoissonIntermediate).
    */
   public static void removeIntermediate(File ai) {
     if (ai == null)
@@ -147,6 +163,19 @@ public final class AiDepth {
     String base = path.substring(0, path.length() - 4);           // without ".obj"
     String tmpBase = base.endsWith(".tmp") ? base : base + ".tmp";
     for (File f : new File[] {ai, new File(base + ".mtl"), new File(tmpBase + ".obj"), new File(tmpBase + ".mtl")}) {
+      if (f.exists() && !f.delete())
+        Log.w(TAG, "could not delete " + f);
+    }
+    removePoissonIntermediate(ai);
+  }
+
+  /** Poisson reconstruction (postproc/poisson.cc) leaves <model>-before_poisson.ply and
+   *  <model>-after_poisson.ply next to the model it rebuilt: deletes them. */
+  public static void removePoissonIntermediate(File model) {
+    if (model == null)
+      return;
+    for (String suffix : new String[] {"-before_poisson.ply", "-after_poisson.ply"}) {
+      File f = new File(model.getPath() + suffix);
       if (f.exists() && !f.delete())
         Log.w(TAG, "could not delete " + f);
     }
@@ -161,6 +190,7 @@ public final class AiDepth {
     synchronized (AiDepth.class) {
       if (!sRunning)
         return false;
+      sCancelled = true;
       nativeCancel();
     }
     Log.i(TAG, "AI depth: skipped by the user");
